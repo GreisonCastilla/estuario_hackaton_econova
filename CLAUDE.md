@@ -264,6 +264,7 @@ Arquitectura: `docs/arquitectura.md`. Casos de uso: `docs/casos_de_uso.md`.
 ## GUIÓN DE LA DEMO
 
 Las cifras entre `{llaves}` se toman de la corrida final; no se escriben antes.
+El guion completo con las cifras reales está en `docs/guion_demo.md`, generado por `python analytics/guion.py` desde `results/` (lleva el `run_id`). Tras cada corrida nueva, regenerarlo; nunca editar sus cifras a mano.
 
 1. **"Así está hoy"** — P0 observado: capital `{capital_p0}` COP, fill rate valorizado `{fr_p0}`, rupturas A/B `{rupt_p0}`.
 2. **"Nuestro motor reproduce la realidad"** — P0 simulado sobre P0 observado: error `{err_motor}`. Esto da credibilidad a lo siguiente.
