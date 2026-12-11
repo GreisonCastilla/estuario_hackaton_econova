@@ -1,6 +1,6 @@
 # Guion de la demo — RDOP
 
-> Cifras generadas automáticamente de la corrida `20261211-215541-07dbebf` (código `07dbebf`, Excel `df0a6da9603b…`). No editar a mano: regenerar con `python analytics/guion.py`.
+> Cifras generadas automáticamente de la corrida `20261211-220123-0a91f12` (código `0a91f12`, Excel `df0a6da9603b…`). No editar a mano: regenerar con `python analytics/guion.py`.
 >
 > Período de prueba: dic 2025 → nov 2026, nunca visto por los modelos. Montos en COP. Datos 100 % sintéticos del reto (hoja Guia).
 

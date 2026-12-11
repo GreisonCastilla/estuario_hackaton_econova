@@ -13,3 +13,6 @@ frontend/dist/
 # Documentos de referencia de terceros (no se publican)
 *.pdf
 *.docx
+
+# Paquetes de resultados para releases
+dist/
