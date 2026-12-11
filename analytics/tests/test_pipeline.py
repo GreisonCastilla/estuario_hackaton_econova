@@ -127,3 +127,60 @@ def test_metric_null_when_not_ok():
     m = kpis.metric(5.0, "COP", "CALCULADO", status="not_available")
     assert m["value"] is None
     assert kpis.metric(float("nan"), "COP", "CALCULADO")["status"] == "insufficient_data"
+
+
+# ---------- P1 ----------
+
+import dataclasses  # noqa: E402
+
+import p1  # noqa: E402
+from simulate import PlanEvent  # noqa: E402
+
+
+@needs_excel
+def test_p1_does_not_use_future_data(data):
+    """Multiplicar la demanda del período de prueba no cambia pronósticos ni parámetros de P1."""
+    fit = p1.fit_forecasts(data, config.TRAIN[1])
+    mats = sorted(fit.forecasts)
+    base = p1.parameters(data, fit, mats, 0.99)
+
+    m = data.monthly.copy()
+    m.loc[m["month"] > config.TRAIN[1], "demanda"] *= 10
+    o = data.orders.copy()
+    o.loc[o["fecha_recepcion"] > "2025-11-30", "lead_real_dias"] = 999
+    altered = dataclasses.replace(data, monthly=m, orders=o)
+    fit2 = p1.fit_forecasts(altered, config.TRAIN[1])
+    assert fit2.forecasts == fit.forecasts
+    pd.testing.assert_frame_equal(p1.parameters(altered, fit2, mats, 0.99), base)
+
+
+@needs_excel
+def test_p1_service_level_chosen_from_grid(data):
+    sl, table = p1.tune_service_level(data)
+    assert sl in config.FRONTIER_SERVICE_LEVELS
+    assert len(table) == len(config.FRONTIER_SERVICE_LEVELS)
+
+
+def test_plan_net_discounts_uncommitted_stock():
+    ev = PlanEvent("PL-2", "2025-02-10", 5, "2025-04-30")
+    inp = MaterialInput("X", initial_stock=4, pipeline=[], demand={"2025-02": 0, "2025-03": 0}, plan_events=[ev])
+    net = simulate_material(inp, ["2025-02", "2025-03"], Policy("plan", plan_mode="net"), lambda *_: 10)
+    replay = simulate_material(inp, ["2025-02", "2025-03"], Policy("plan", plan_mode="replay"), lambda *_: 10)
+    assert net[0]["ordered_qty"] == 1      # 5 - 4 libres
+    assert replay[0]["ordered_qty"] == 5
+
+
+def test_plan_net_respects_earlier_open_plans():
+    earlier = PlanEvent("PL-1", "2024-12-01", 4, "2025-05-31")          # anterior a la ventana, abierto
+    ev = PlanEvent("PL-2", "2025-02-10", 5, "2025-04-30")
+    inp = MaterialInput("X", initial_stock=4, pipeline=[], demand={"2025-02": 0}, plan_events=[earlier, ev])
+    recs = simulate_material(inp, ["2025-02"], Policy("plan", plan_mode="net"), lambda *_: 10)
+    assert recs[0]["ordered_qty"] == 5      # el stock está comprometido con PL-1
+
+
+def test_plan_net_frees_stock_of_cancelled_plan():
+    cancelled = PlanEvent("PL-1", "2024-12-01", 4, "2025-05-31", cancelled_on="2025-01-15")
+    ev = PlanEvent("PL-2", "2025-02-10", 5, "2025-04-30")
+    inp = MaterialInput("X", initial_stock=4, pipeline=[], demand={"2025-02": 0}, plan_events=[cancelled, ev])
+    recs = simulate_material(inp, ["2025-02"], Policy("plan", plan_mode="net"), lambda *_: 10)
+    assert recs[0]["ordered_qty"] == 1

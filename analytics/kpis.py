@@ -96,8 +96,42 @@ def monthly_points(r: pd.DataFrame) -> list[dict]:
     return pts
 
 
+def pending_plan_qty(data: Data, as_of_date: str) -> dict[str, float]:
+    """Cantidad de planes conocidos a `as_of_date` que siguen abiertos (ni ejecutados ni cancelados)."""
+    p = data.plans
+    known = p[p["fecha_planificacion"] <= as_of_date]
+    open_ = known[~(known["fecha_ejecucion"].fillna("9999") <= as_of_date)
+                  & ~(known["fecha_cancelacion"].fillna("9999") <= as_of_date)]
+    return open_.groupby("id_material")["cantidad_planificada"].sum().astype(float).to_dict()
+
+
+def excess_value(r: pd.DataFrame, target_S: dict[str, float], pending: dict[str, float], label: str) -> dict:
+    """Excedente al cierre del período (plan.md §7.2).
+
+    ABC: max(0, stock − S de P1) × costo. D/E: max(0, stock − planes abiertos conocidos) × costo.
+    """
+    if r.empty:
+        return not_available("COP", label, "Sin registros", REF + ".2")
+    end = r[r["month"] == r["month"].max()]
+    total = 0.0
+    missing = 0
+    for mat, klass, stock, cost in zip(end["material_id"], end["class"], end["closing_stock"], end["unit_cost"]):
+        if klass in ("D", "E"):
+            ref = pending.get(mat, 0.0)
+        elif mat in target_S:
+            ref = target_S[mat]
+        else:
+            missing += 1
+            continue
+        total += max(0.0, stock - ref) * cost
+    note = "ABC: stock sobre S de P1; D/E: stock sobre planes abiertos. Al cierre del período"
+    if missing:
+        note += f"; {missing} materiales sin S de P1 excluidos"
+    return metric(total, "COP", label, REF + ".2", note)
+
+
 def scenario_kpis(r: pd.DataFrame, label: str, reference: Optional[pd.DataFrame] = None,
-                  is_reference: bool = False) -> dict:
+                  is_reference: bool = False, excess: Optional[dict] = None) -> dict:
     """KPIs de un escenario sobre los registros `r` ya filtrados por grupo de clases.
 
     reference: registros de P0 simulado del mismo grupo, para el capital liberado.
@@ -163,7 +197,7 @@ def scenario_kpis(r: pd.DataFrame, label: str, reference: Optional[pd.DataFrame]
         "capital_in_transit_avg": metric(transit_avg, "COP", label, REF + ".1"),
         "capital_released_avg": released_avg,
         "capital_released_end": released_end,
-        "excess_value": not_available("COP", label, "Requiere el nivel objetivo S de P1 (en construcción)", REF + ".2"),
+        "excess_value": excess or not_available("COP", label, "Requiere el nivel objetivo S de P1", REF + ".2"),
         "fill_rate_value": metric(_ratio(r["served_value"].sum(), r["demand_value"].sum()), "ratio", label, REF + ".3"),
         "fill_rate_ab": fr_ab,
         "fill_rate_lines": metric(fr_lines, "ratio", label, REF + ".3",

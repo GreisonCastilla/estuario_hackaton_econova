@@ -47,6 +47,8 @@ class PlanEvent:
     known_from: str                  # fecha_planificacion (fecha de emisión de la orden)
     planned_qty: float
     scheduled_on: str
+    executed_on: Optional[str] = None   # solo se usa cuando ya ocurrió (no hay fuga)
+    cancelled_on: Optional[str] = None
 
 
 @dataclass
@@ -55,7 +57,7 @@ class Policy:
 
     kind = "sS":   revisión mensual (s, S).
     kind = "plan": D/E, compra por plan. plan_mode = "replay" pide la cantidad del plan;
-                   "net" descuenta la posición disponible no reservada.
+                   "net" descuenta la posición no comprometida con otros planes abiertos.
     """
     kind: str
     s: Optional[float] = None
@@ -70,6 +72,24 @@ class MaterialInput:
     pipeline: list[Order]
     demand: dict[str, float]          # mes -> demanda observada
     plan_events: list[PlanEvent] = field(default_factory=list)
+
+
+def _is_open(e: PlanEvent, ev: PlanEvent, m: str) -> bool:
+    """Plan conocido antes que `ev` y todavía abierto en el mes m (ni ejecutado ni cancelado antes de m)."""
+    if e is ev or e.known_from > ev.known_from:
+        return False
+    if e.cancelled_on is not None and e.cancelled_on[:7] < m:
+        return False
+    if e.executed_on is not None and e.executed_on[:7] < m:
+        return False
+    return True
+
+
+def _uncommitted(stock: float, pipeline: list, events: list[PlanEvent], ev: PlanEvent, m: str) -> float:
+    """Posición (físico + órdenes abiertas) menos lo comprometido con otros planes abiertos."""
+    position = stock + sum(o.qty for o in pipeline)
+    committed = sum(e.planned_qty for e in events if _is_open(e, ev, m))
+    return max(0.0, position - committed)
 
 
 LeadTimeFn = Callable[[str, str, str], Optional[float]]  # (material_id, issue_date, source) -> días
@@ -94,10 +114,7 @@ def simulate_material(inp: MaterialInput, months: list[str], policy: Policy,
                 if policy.plan_mode == "replay":
                     q = ev.planned_qty
                 else:
-                    position = stock + sum(o.qty for o in pipeline if o.arrival is None or o.arrival >= m)
-                    reserved = sum(e.planned_qty for e in inp.plan_events
-                                   if e is not ev and e.known_from[:7] < m and e.scheduled_on[:7] >= m)
-                    q = max(0.0, ev.planned_qty - max(0.0, position - reserved))
+                    q = max(0.0, ev.planned_qty - _uncommitted(stock, pipeline, inp.plan_events, ev, m))
                 if q > 0:
                     lt = lead_time(inp.material_id, ev.known_from, "planned")
                     pipeline.append(Order(ev.known_from, q, arrival_month(ev.known_from, lt), "planned", ev.plan_id))

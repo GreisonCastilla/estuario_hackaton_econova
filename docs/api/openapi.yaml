@@ -1164,8 +1164,9 @@ components:
               group: { type: string, example: 'A' }
               model: { type: string, example: 'mean_12m' }
               is_benchmark: { type: boolean }
-              wape: { type: [number, 'null'] }
-              bias: { type: [number, 'null'] }
+              wape: { type: [number, 'null'], description: 'Valorizado en COP: Σ costo·|ŷ−y| / Σ costo·y' }
+              wape_units: { type: [number, 'null'], description: 'En unidades (suma unidades distintas); solo para comparar con benchmarks externos' }
+              bias: { type: [number, 'null'], description: 'Valorizado: Σ costo·(ŷ−y) / Σ costo·y' }
               pinball_q90: { type: [number, 'null'] }
               n_materials: { type: integer }
         reference_benchmarks:
@@ -1178,6 +1179,10 @@ components:
               model: { type: string }
               wape: { type: number }
               source: { type: string }
+              reproduced_wape:
+                type: [number, 'null']
+                description: 'WAPE recalculado por el pipeline con la misma definición (90 materiales, origen fijo nov 2025, unidades)'
+              definition: { type: string }
     EngineValidationData:
       type: object
       required: [class_group, tolerance_pct, passed, kpis, monthly]

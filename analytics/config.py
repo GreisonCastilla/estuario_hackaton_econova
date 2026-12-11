@@ -28,3 +28,16 @@ CLASS_GROUPS = {
 NO_MOVEMENT_MONTHS = 6
 
 SEED = 20261211
+
+# ---------- P1: optimización estadística ----------
+# Nivel de servicio por clase, fijado antes de mirar el período de prueba
+P1_SERVICE_LEVEL = {"A": 0.99, "B": 0.99, "C": 0.95}
+# Cantidad de pedido: cobertura de demanda pronosticada (no hay costos de pedido en los datos)
+ORDER_COVERAGE_MONTHS = 3
+# Meses de historia para la variabilidad de la demanda (bootstrap)
+VARIABILITY_HISTORY_MONTHS = 36
+BOOTSTRAP_DRAWS = 4000
+# Piso de criticidad: A/B mantienen al menos 1 unidad aunque el pronóstico sea cero
+CRITICAL_MIN_S_UPPER = 1
+# Barrido de nivel de servicio A/B para la frontera capital vs. servicio (C queda fijo)
+FRONTIER_SERVICE_LEVELS = [0.80, 0.85, 0.90, 0.95, 0.97, 0.99, 0.995]

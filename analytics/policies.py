@@ -39,13 +39,16 @@ def build_inputs(data: Data, start: str, end: str) -> list[MaterialInput]:
 
     p = data.plans
     # Planes conocidos el día de corte de los datos aún no tienen OC: van a la recomendación
-    window_plans = p[(p["fecha_planificacion"] > cutoff)
-                     & (p["fecha_planificacion"] <= month_end(end))
+    # Incluye planes anteriores a la ventana: no generan órdenes (su mes de planificación no está en
+    # la ventana) pero comprometen stock mientras sigan abiertos (modo "net" de D/E).
+    window_plans = p[(p["fecha_planificacion"] <= month_end(end))
                      & (p["fecha_planificacion"] < config.DATA_CUTOFF)]
     events = defaultdict(list)
     for r in window_plans.itertuples():
-        events[r.id_material].append(PlanEvent(r.id_plan, r.fecha_planificacion,
-                                               float(r.cantidad_planificada), r.fecha_programada))
+        events[r.id_material].append(PlanEvent(
+            r.id_plan, r.fecha_planificacion, float(r.cantidad_planificada), r.fecha_programada,
+            None if pd.isna(r.fecha_ejecucion) else r.fecha_ejecucion,
+            None if pd.isna(r.fecha_cancelacion) else r.fecha_cancelacion))
 
     inputs = []
     for mat in first.index:
@@ -127,3 +130,79 @@ class ReplayLeadTime:
             return None
         # Llegada al mes real de recepción, aunque el motor emita a fin de mes
         return (pd.Timestamp(received) - pd.Timestamp(issue_date)).days
+
+
+# ---------- P1 ----------
+
+def _protection_months(lead_days: np.ndarray) -> np.ndarray:
+    """Meses entre la emisión (fin de mes) y el mes de llegada; mínimo 1.
+
+    La orden emitida al cierre del mes m llega en m+k y atiende la demanda de ese mes, así que la
+    posición debe cubrir la demanda de los meses m+1 … m+k.
+    """
+    return np.maximum(1, np.ceil(lead_days / 30.4375)).astype(int)
+
+
+def p1_parameters(data: Data, materials: list[str], forecasts: dict[str, float],
+                  model_used: dict[str, str], lead_stats: pd.DataFrame, cutoff_month: str,
+                  service_level: dict[str, float] | None = None) -> pd.DataFrame:
+    """Parámetros (s, S) de P1 para materiales ABC con historia, calculados con datos hasta `cutoff_month`.
+
+    Demanda durante la protección: bootstrap de la demanda mensual observada en los últimos
+    VARIABILITY_HISTORY_MONTHS meses, reescalada a la media pronosticada, sumada sobre k meses con k
+    tomado de los lead times reales del material (o del plazo nominal si hay pocas OC).
+    s = cuantil(nivel de servicio) − 1 (se pide cuando la posición cae a s o menos).
+    S = s + max(1, ⌈pronóstico × ORDER_COVERAGE_MONTHS⌉).
+    """
+    sl_by_class = service_level or config.P1_SERVICE_LEVEL
+    cls = material_classes(data)
+    hist = data.monthly[data.monthly["month"] <= cutoff_month]
+    cutoff_date = month_end(cutoff_month)
+    orders = data.orders[data.orders["fecha_recepcion"].notna() & (data.orders["fecha_recepcion"] <= cutoff_date)]
+    rows = []
+    for idx, mat in enumerate(materials):
+        c = cls[mat]
+        if c not in ("A", "B", "C"):
+            continue
+        y = hist[hist["id_material"] == mat].sort_values("month")["demanda"].to_numpy(dtype=float)
+        y = y[-config.VARIABILITY_HISTORY_MONTHS:]
+        d_hat = forecasts.get(mat, np.nan)
+        sl = sl_by_class[c]
+        base = {"material_id": mat, "class": c, "forecast_model": model_used.get(mat), "service_level": sl,
+                "forecast_monthly": d_hat}
+        if len(y) == 0 or np.isnan(d_hat):
+            rows.append({**base, "s": np.nan, "S": np.nan, "safety_stock": np.nan,
+                         "lead_demand_mean": np.nan, "status": "insufficient_data"})
+            continue
+        lt_real = orders.loc[orders["id_material"] == mat, "lead_real_dias"].to_numpy(dtype=float)
+        if len(lt_real) < config.MIN_ORDERS_FOR_EMPIRICAL_LT:
+            lt_real = np.array([lead_stats.loc[mat, "lt_p50"]], dtype=float)
+        rng = np.random.default_rng([config.SEED, idx])
+        k = _protection_months(rng.choice(lt_real, size=config.BOOTSTRAP_DRAWS))
+        scale = d_hat / y.mean() if y.mean() > 0 else 0.0
+        draws = rng.choice(y, size=(config.BOOTSTRAP_DRAWS, int(k.max()))) * scale
+        mask = np.arange(draws.shape[1])[None, :] < k[:, None]
+        lead_demand = (draws * mask).sum(axis=1)
+        q = float(np.ceil(np.quantile(lead_demand, sl) - 1e-9))
+        s = max(0.0, q - 1)
+        order_qty = max(1.0, float(np.ceil(d_hat * config.ORDER_COVERAGE_MONTHS))) if d_hat > 0 else 0.0
+        S = s + order_qty
+        if c in ("A", "B") and S < config.CRITICAL_MIN_S_UPPER:
+            S = float(config.CRITICAL_MIN_S_UPPER)
+        rows.append({**base, "s": s, "S": S, "safety_stock": max(0.0, q - float(lead_demand.mean())),
+                     "lead_demand_mean": float(lead_demand.mean()), "status": "ok"})
+    return pd.DataFrame(rows).set_index("material_id")
+
+
+def p1_policies(data: Data, materials: list[str], params: pd.DataFrame) -> dict[str, Policy]:
+    """P1: (s, S) estadístico para ABC; D/E compran por plan descontando stock no comprometido."""
+    cls = material_classes(data)
+    out = {}
+    for mat in materials:
+        if cls[mat] in ("D", "E"):
+            out[mat] = Policy(kind="plan", plan_mode="net")
+        elif mat in params.index and params.loc[mat, "status"] == "ok":
+            out[mat] = Policy(kind="sS", s=float(params.loc[mat, "s"]), S=float(params.loc[mat, "S"]))
+        else:
+            raise ValueError(f"P1 sin parámetros para {mat}")
+    return out

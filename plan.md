@@ -124,6 +124,18 @@ Fórmulas de referencia (unidades consistentes, todo en días o todo en meses):
 - Demanda regular: `SS = z · √(LT · σ_d² + d̄² · σ_LT²)`
 - Demanda intermitente: cuantil de la distribución de demanda en LT (Poisson compuesta o bootstrap), no `z·σ`.
 
+**Implementación (analytics/p1.py)**
+- Modelos: promedio 12 y 24 meses, mismo mes del año anterior, Croston, SBA, TSB. Se elige el de menor WAPE
+  valorizado por patrón de demanda con pronóstico a un mes en los 12 meses previos al corte.
+- Demanda durante la protección: bootstrap de la demanda mensual de los últimos 36 meses, reescalada a la media
+  pronosticada, sumada sobre k meses con k tomado de los lead times reales del material (plazo nominal si hay < 3 OC).
+- `s` = cuantil del nivel de servicio − 1; `S` = `s` + 3 meses de demanda pronosticada; A/B con `S ≥ 1`.
+- Nivel de servicio A/B elegido en la validación interna (dic 2024–nov 2025, datos hasta nov 2024): el de menor capital
+  cuyo fill rate A/B no sea inferior al de P0 simulado. C fijo en 95%.
+- D/E: compra por plan descontando el stock no comprometido con otros planes abiertos (los cancelados liberan stock).
+- Los benchmarks de referencia se reproducen con WAPE en unidades, 90 materiales y origen fijo en nov 2025;
+  el pipeline reporta además WAPE valorizado en COP con origen móvil.
+
 ### P2 — Optimización predictiva
 **Pregunta**: ¿cuánto más si anticipamos necesidades futuras con algoritmos predictivos?
 
