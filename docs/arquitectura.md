@@ -96,8 +96,15 @@ La API no simula en vivo. `whatif.py` corre el motor para una grilla fija, solo 
 - `lead_time_delay_days` ∈ {0, 15, 30, 60, 90}
 - `demand_factor` ∈ {1.0, 1.5, 2.0}
 
-Eso da 40 × 15 combinaciones × 3 escenarios × 12 meses, que es pequeño. La API devuelve la combinación pedida;
-si se pide una fuera de la grilla, responde `400` con los valores permitidos.
+Son los 34 materiales A/B con historia × 15 combinaciones × 3 escenarios (P0 simulado, P1, P2) × 12 meses.
+El retraso se suma a todas las llegadas de la ventana (OC abiertas al inicio y compras nuevas); la demanda se
+multiplica y se redondea hacia arriba. Los parámetros de cada política no conocen el choque de antemano, así que
+el escenario mide su robustez (la re-planificación de P2 no reacciona al choque). Sin choque, el resultado coincide
+exactamente con el backtest. La API devuelve la combinación pedida; fuera de la grilla responde `400` con los
+valores permitidos.
+
+**Sensibilidad** (`sensitivity.json`, escenario P2): capital liberado y fill rate A/B con lead time y demanda ±20 %,
+costo unitario ±20 % y el nivel de servicio A/B en los puntos vecinos de la grilla de la frontera.
 
 ### 2.6 Dependencias
 `pandas`, `numpy`, `openpyxl`, `statsforecast` (Croston/SBA/TSB, ADIDA), `lightgbm`, `scipy`, `pydantic` (esquemas),

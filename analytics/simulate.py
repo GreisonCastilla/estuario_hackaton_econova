@@ -39,6 +39,7 @@ class Order:
     arrival: Optional[str]          # mes de llegada; None = no llega en la ventana
     source: str                      # "initial" | "replenishment" | "planned"
     ref: Optional[str] = None        # id_oc o id_plan
+    received_on: Optional[str] = None  # fecha real de recepción (solo OC iniciales ya recibidas)
 
 
 @dataclass

@@ -115,14 +115,19 @@ def p2_policies(data: Data, materials: list[str], sched: dict[str, dict]) -> dic
     return out
 
 
+def policies_for(model: P2Model, materials: list[str], start: str, end: str, sl_ab: float
+                 ) -> tuple[pd.DataFrame, dict]:
+    abc = [m for m in materials if policies.material_classes(model.data)[m] in ("A", "B", "C")]
+    sched, last = schedule(model, abc, months_between(start, end), sl_ab)
+    return last, p2_policies(model.data, materials, sched)
+
+
 def simulate_p2(model: P2Model, start: str, end: str, sl_ab: float) -> tuple[pd.DataFrame, pd.DataFrame]:
     inputs = policies.build_inputs(model.data, start, end)
     mats = [i.material_id for i in inputs]
-    abc = [m for m in mats if policies.material_classes(model.data)[m] in ("A", "B", "C")]
-    months = months_between(start, end)
-    sched, last = schedule(model, abc, months, sl_ab)
+    last, pols = policies_for(model, mats, start, end, sl_ab)
     lead = policies.empirical_lead_times(model.data, month_end(_shift(start, -1)))
-    rec = simulate(inputs, months, p2_policies(model.data, mats, sched), policies.P50LeadTime(lead))
+    rec = simulate(inputs, months_between(start, end), pols, policies.P50LeadTime(lead))
     return last, kpis.enrich(rec, model.data)
 
 

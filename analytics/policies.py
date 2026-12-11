@@ -35,7 +35,9 @@ def build_inputs(data: Data, start: str, end: str) -> list[MaterialInput]:
     pipeline = defaultdict(list)
     for r in open_at_cutoff.itertuples():
         arrival = None if pd.isna(r.fecha_recepcion) else r.fecha_recepcion[:7]
-        pipeline[r.id_material].append(Order(r.fecha_emision, float(r.cantidad_ordenada), arrival, "initial", r.id_oc))
+        received = None if pd.isna(r.fecha_recepcion) else r.fecha_recepcion
+        pipeline[r.id_material].append(Order(r.fecha_emision, float(r.cantidad_ordenada), arrival, "initial",
+                                             r.id_oc, received))
 
     p = data.plans
     # Planes conocidos el día de corte de los datos aún no tienen OC: van a la recomendación

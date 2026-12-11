@@ -61,12 +61,16 @@ def parameters(data: Data, fit: P1Fit, materials: list[str], sl_ab: float) -> pd
                                   fit.cutoff_month, sl)
 
 
+def policies_for(data: Data, fit: P1Fit, materials: list[str], sl_ab: float) -> tuple[pd.DataFrame, dict]:
+    params = parameters(data, fit, materials, sl_ab)
+    return params, policies.p1_policies(data, materials, params)
+
+
 def simulate_p1(data: Data, fit: P1Fit, start: str, end: str, sl_ab: float) -> tuple[pd.DataFrame, pd.DataFrame]:
     inputs = policies.build_inputs(data, start, end)
     mats = [i.material_id for i in inputs]
-    params = parameters(data, fit, mats, sl_ab)
-    rec = simulate(inputs, months_between(start, end), policies.p1_policies(data, mats, params),
-                   policies.P50LeadTime(fit.lead_stats))
+    params, pols = policies_for(data, fit, mats, sl_ab)
+    rec = simulate(inputs, months_between(start, end), pols, policies.P50LeadTime(fit.lead_stats))
     return params, kpis.enrich(rec, data)
 
 

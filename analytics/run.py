@@ -25,6 +25,7 @@ import p1  # noqa: E402
 import p2  # noqa: E402
 import policies  # noqa: E402
 import recommend  # noqa: E402
+import whatif  # noqa: E402
 from export import Writer  # noqa: E402
 from load import Data, load  # noqa: E402
 from simulate import month_end, months_between, simulate  # noqa: E402
@@ -57,7 +58,7 @@ MODULES = [
     {"id": "p1_statistical", "name": "P1 — benchmarks y Croston/SBA/TSB", "status": "available"},
     {"id": "p2_lightgbm", "name": "P2 — LightGBM y re-planificación mensual", "status": "available"},
     {"id": "opportunities", "name": "Centro de oportunidades", "status": "available"},
-    {"id": "whatif", "name": "Escenarios hipotéticos", "status": "in_progress"},
+    {"id": "whatif", "name": "Escenarios hipotéticos", "status": "available"},
     {"id": "recommendations", "name": "Compras sugeridas al 01/12/2026", "status": "available"},
     {"id": "deepar", "name": "DeepAR — pronóstico probabilístico", "status": "optional"},
     {"id": "survival", "name": "Modelos de supervivencia (Weibull, Cox, RSF)", "status": "pending_data",
@@ -158,6 +159,7 @@ def write_frontier(w: Writer, data: Data, fit: p1.P1Fit, p2_model: p2.P2Model, r
         p0_points = [{"scenario": sid, "capital_avg": by_group(records[sid], g).groupby("month")["closing_stock_value"].sum().mean(),
                       "fill_rate": fr_value(by_group(records[sid], g))} for sid in ("P0_obs", "P0_sim")]
         w.write(f"frontier/{g}.json", {"class_group": g, "curves": curves, "p0_points": p0_points}, "FrontierData")
+    return {sid: sweep for sid, (sweep, _) in sweeps.items()}
 
 
 def p2_selected_rolling(p2_model: p2.P2Model, start: str, end: str) -> pd.DataFrame:
@@ -322,7 +324,20 @@ def main(argv=None) -> int:
         w.write(f"recommendations/{sid}.json", recommend.build(data, sid, state, params), "RecommendationsFile")
     w.write("opportunities/index.json", opp_summaries, "OpportunitySummary", array=True)
 
-    write_frontier(w, data, fit, p2_model, records, sl_ab, sl_p2)
+    sweeps = write_frontier(w, data, fit, p2_model, records, sl_ab, sl_p2)
+
+    # ---------- What-if HIPOTÉTICO y sensibilidad ----------
+    lead_fn = policies.P50LeadTime(lead_times)
+    p0_pols = policies.p0_policies(data, sim_materials)
+    _, p1_pols = p1.policies_for(data, fit, sim_materials, sl_ab)
+    _, p2_pols = p2.policies_for(p2_model, sim_materials, test_start, test_end, sl_p2)
+    w.write("whatif/options.json", whatif.options(data, whatif.whatif_materials(data, inputs)), "WhatIfOptions")
+    for doc in whatif.run_grid(data, inputs, {"P0_sim": p0_pols, "P1": p1_pols, "P2": p2_pols}, lead_fn):
+        a = doc["assumptions"]
+        w.write(f"whatif/{doc['material_id']}_{a['lead_time_delay_days']}_{a['demand_factor']:.1f}.json", doc,
+                "WhatIfResult")
+    w.write("sensitivity.json", whatif.sensitivity(data, "P2", inputs, p0_pols, p2_pols, lead_fn, records["P0_sim"],
+                                                   records["P2"], sl_p2, sweeps["P2"]), "SensitivityData")
     test_fc = write_forecast_validation(w, data, fit, p2_model, quantiles)
     w.write("validation/features.json", {"model": "lightgbm", "status": "ok",
                                          "features": p2_model.lgbm.importance(config.TRAIN[1])},
@@ -391,6 +406,7 @@ def main(argv=None) -> int:
                 "Planes conocidos el día de corte de datos (30/11/2026) se atienden en el período siguiente",
                 "P1 usa parámetros fijos calculados con datos hasta nov 2025 (sin reajuste mensual)",
                 "P2 recalcula pronóstico y (s,S) cada cierre de mes con datos hasta ese mes",
+                "What-if y sensibilidad: los parámetros de cada política no conocen el choque de antemano",
                 "D/E: P2 igual a P1; las órdenes ya se emiten al conocer el plan y las cancelaciones llegan 3 días antes",
                 "Excedente ABC medido contra S de P1; D/E contra planes abiertos conocidos al cierre",
                 "Oportunidades: estado real al cierre de nov 2026 con P1 reajustado con todos los datos hasta esa fecha",

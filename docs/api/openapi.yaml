@@ -914,7 +914,7 @@ components:
             type: object
             required: [parameter, low_change_pct, high_change_pct, kpi, base, at_low, at_high]
             properties:
-              parameter: { type: string, enum: [lead_time, service_level, unit_cost] }
+              parameter: { type: string, enum: [lead_time, demand, service_level, unit_cost] }
               low_change_pct: { type: number, example: -20 }
               high_change_pct: { type: number, example: 20 }
               kpi: { type: string, enum: [capital_released_avg, fill_rate_ab] }

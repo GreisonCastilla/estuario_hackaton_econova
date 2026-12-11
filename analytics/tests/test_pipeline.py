@@ -304,3 +304,35 @@ def test_cutoff_day_plans_get_covered(data, recs_p1):
     mats = set(data.plans.loc[data.plans["fecha_planificacion"] == config.DATA_CUTOFF, "id_material"])
     by_mat = {i["material_id"]: i for i in recs_p1["items"]}
     assert any(by_mat[m]["action"] == "order" for m in mats)
+
+
+# ---------- What-if y sensibilidad ----------
+
+import whatif  # noqa: E402
+
+
+@needs_excel
+def test_whatif_without_shock_equals_backtest(data):
+    start, end = config.TEST
+    inputs = policies.build_inputs(data, start, end)
+    pols = policies.p0_policies(data, [i.material_id for i in inputs])
+    lt = policies.P50LeadTime(policies.empirical_lead_times(data, "2025-11-30"))
+    months = months_between(start, end)
+    base = simulate(inputs, months, pols, lt)
+    shocked = simulate([whatif.shocked_input(i, 0, 1.0) for i in inputs], months, pols,
+                       whatif.ShiftedLeadTime(lt, delay_days=0))
+    pd.testing.assert_frame_equal(base, shocked)
+
+
+def test_shocked_input_delays_arrivals_and_scales_demand():
+    inp = MaterialInput("X", 0, [Order("2025-11-10", 3, "2025-12", "initial", "OC-1", "2025-12-20")],
+                        {"2025-12": 3, "2026-01": None})
+    out = whatif.shocked_input(inp, 30, 1.5)
+    assert out.pipeline[0].arrival == "2026-01"
+    assert out.demand == {"2025-12": 5.0, "2026-01": None}   # 4.5 -> 5; el blanco sigue en blanco
+
+
+def test_shifted_lead_time():
+    lt = whatif.ShiftedLeadTime(lambda *_: 50.0, delay_days=10, scale=1.2)
+    assert lt("X", "2025-01-31", "replenishment") == 70.0
+    assert whatif.ShiftedLeadTime(lambda *_: None, delay_days=10)("X", "d", "s") is None
