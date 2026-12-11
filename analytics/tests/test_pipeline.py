@@ -212,3 +212,53 @@ def test_p2_schedule_does_not_use_future_data(data):
     model2 = p2.P2Model.build(altered, config.TRAIN[1])
     sched2, _ = p2.schedule(model2, model2.abc[:15], [month], 0.9)
     assert sched == sched2
+
+
+# ---------- Oportunidades ----------
+
+import opportunities  # noqa: E402
+
+
+@pytest.fixture(scope="module")
+def opps(data):
+    return opportunities.build(data, opportunities.current_state(data, 0.99))
+
+
+@needs_excel
+def test_opportunities_are_traceable_and_positive(opps):
+    ids = [o["id"] for o in opps]
+    assert len(ids) == len(set(ids))
+    for o in opps:
+        assert o["impact_cop"]["status"] == "ok" and o["impact_cop"]["value"] > 0, o["id"]
+        assert o["source_records"], o["id"]
+        assert o["recommended_action"], o["id"]
+
+
+@needs_excel
+def test_excess_on_critical_requires_approval(opps):
+    critical_excess = [o for o in opps if o["type"] == "excess" and o["class"] in ("A", "B")]
+    assert critical_excess
+    assert all(o["requires_technical_approval"] for o in critical_excess)
+
+
+@needs_excel
+def test_excess_matches_stock_minus_target(opps):
+    for o in (x for x in opps if x["type"] == "excess"):
+        i = o["inputs"]
+        assert i["excess_qty"] == pytest.approx(i["stock"] - i["target"])
+        assert o["impact_cop"]["value"] == pytest.approx(i["excess_qty"] * i["unit_cost_cop"])
+
+
+@needs_excel
+def test_stockout_risk_only_ab_above_threshold(opps):
+    risk = [o for o in opps if o["type"] == "stockout_risk_ab"]
+    assert all(o["class"] in ("A", "B") for o in risk)
+    assert all(o["risk_probability"] > opportunities.STOCKOUT_RISK_THRESHOLD_AB for o in risk)
+
+
+def test_expected_fill_rate():
+    import numpy as np
+    draws = np.array([0.0, 2.0, 4.0])
+    assert opportunities.expected_fill_rate(draws, 4) == 1.0
+    assert opportunities.expected_fill_rate(draws, 2) == pytest.approx(1 - (2 / 3) / 2)
+    assert opportunities.expected_fill_rate(np.zeros(3), 1) is None

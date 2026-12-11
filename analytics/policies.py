@@ -143,6 +143,24 @@ def _protection_months(lead_days: np.ndarray) -> np.ndarray:
     return np.maximum(1, np.ceil(lead_days / 30.4375)).astype(int)
 
 
+def lead_time_sample(received_orders: pd.DataFrame, lead_stats: pd.DataFrame, mat: str) -> np.ndarray:
+    """Lead times reales del material (OC recibidas dadas); si hay pocas, el P50/nominal de `lead_stats`."""
+    lt = received_orders.loc[received_orders["id_material"] == mat, "lead_real_dias"].to_numpy(dtype=float)
+    if len(lt) < config.MIN_ORDERS_FOR_EMPIRICAL_LT:
+        lt = np.array([lead_stats.loc[mat, "lt_p50"]], dtype=float)
+    return lt
+
+
+def lead_demand_draws(y: np.ndarray, d_hat: float, lead_days: np.ndarray, rng: np.random.Generator) -> np.ndarray:
+    """Muestras de la demanda durante la protección (bootstrap de la demanda mensual observada,
+    reescalada a la media pronosticada, sumada sobre k meses según los lead times)."""
+    k = _protection_months(rng.choice(lead_days, size=config.BOOTSTRAP_DRAWS))
+    scale = d_hat / y.mean() if y.mean() > 0 else 0.0
+    draws = rng.choice(y, size=(config.BOOTSTRAP_DRAWS, int(k.max()))) * scale
+    mask = np.arange(draws.shape[1])[None, :] < k[:, None]
+    return (draws * mask).sum(axis=1)
+
+
 def p1_parameters(data: Data, materials: list[str], forecasts: dict[str, float],
                   model_used: dict[str, str], lead_stats: pd.DataFrame, cutoff_month: str,
                   service_level: dict[str, float] | None = None) -> pd.DataFrame:
@@ -174,15 +192,8 @@ def p1_parameters(data: Data, materials: list[str], forecasts: dict[str, float],
             rows.append({**base, "s": np.nan, "S": np.nan, "safety_stock": np.nan,
                          "lead_demand_mean": np.nan, "status": "insufficient_data"})
             continue
-        lt_real = orders.loc[orders["id_material"] == mat, "lead_real_dias"].to_numpy(dtype=float)
-        if len(lt_real) < config.MIN_ORDERS_FOR_EMPIRICAL_LT:
-            lt_real = np.array([lead_stats.loc[mat, "lt_p50"]], dtype=float)
-        rng = np.random.default_rng([config.SEED, idx])
-        k = _protection_months(rng.choice(lt_real, size=config.BOOTSTRAP_DRAWS))
-        scale = d_hat / y.mean() if y.mean() > 0 else 0.0
-        draws = rng.choice(y, size=(config.BOOTSTRAP_DRAWS, int(k.max()))) * scale
-        mask = np.arange(draws.shape[1])[None, :] < k[:, None]
-        lead_demand = (draws * mask).sum(axis=1)
+        lt_real = lead_time_sample(orders, lead_stats, mat)
+        lead_demand = lead_demand_draws(y, d_hat, lt_real, np.random.default_rng([config.SEED, idx]))
         q = float(np.ceil(np.quantile(lead_demand, sl) - 1e-9))
         s = max(0.0, q - 1)
         order_qty = max(1.0, float(np.ceil(d_hat * config.ORDER_COVERAGE_MONTHS))) if d_hat > 0 else 0.0

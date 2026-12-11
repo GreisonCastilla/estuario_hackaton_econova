@@ -353,6 +353,11 @@ Todas se calculan desde datos del Excel y las salidas de P1/P2. Los montos de la
 Cada oportunidad muestra: impacto en COP, riesgo, fill rate esperado antes y después, y el enlace a los
 registros que la originan.
 
+**Implementación (analytics/opportunities.py)**: sobre el estado real al cierre de nov 2026, con P1 reajustado con
+todos los datos hasta esa fecha. Fill rate esperado antes/después y probabilidad de ruptura salen del mismo bootstrap
+de demanda en el lead time. Riesgo de ruptura A/B: probabilidad > 5%. Un material puede tener exceso y sin movimiento
+a la vez: los impactos por tipo no se suman entre sí.
+
 Ejemplo **ILUSTRATIVO** del formato (no son datos):
 ```
 MAT-0XX · Clase C · Exceso

@@ -20,6 +20,7 @@ import config  # noqa: E402
 import kpis  # noqa: E402
 import ml  # noqa: E402
 import models  # noqa: E402
+import opportunities  # noqa: E402
 import p1  # noqa: E402
 import p2  # noqa: E402
 import policies  # noqa: E402
@@ -54,7 +55,7 @@ MODULES = [
     {"id": "p0", "name": "Escenario P0 (observado y simulado)", "status": "available"},
     {"id": "p1_statistical", "name": "P1 — benchmarks y Croston/SBA/TSB", "status": "available"},
     {"id": "p2_lightgbm", "name": "P2 — LightGBM y re-planificación mensual", "status": "available"},
-    {"id": "opportunities", "name": "Centro de oportunidades", "status": "in_progress"},
+    {"id": "opportunities", "name": "Centro de oportunidades", "status": "available"},
     {"id": "whatif", "name": "Escenarios hipotéticos", "status": "in_progress"},
     {"id": "recommendations", "name": "Compras sugeridas al 01/12/2026", "status": "in_progress"},
     {"id": "deepar", "name": "DeepAR — pronóstico probabilístico", "status": "optional"},
@@ -275,6 +276,14 @@ def main(argv=None) -> int:
     p2_model = p2.P2Model.build(data, config.TRAIN[1])
     p2_params, records["P2"] = p2.simulate_p2(p2_model, test_start, test_end, sl_p2)
     quantiles = quantile_rolling(p2_model, test_start, test_end)
+
+    # ---------- Oportunidades (estado al cierre de los datos) ----------
+    opps = opportunities.build(data, opportunities.current_state(data, sl_ab))
+    summary_keys = ("id", "type", "material_id", "material_description", "class", "impact_cop", "risk",
+                    "risk_probability", "requires_technical_approval", "fill_rate_before", "fill_rate_after",
+                    "recommended_action")
+    opp_summaries = [{k: o[k] for k in summary_keys} for o in opps]
+    opp_counts = pd.Series([o["material_id"] for o in opps]).value_counts().to_dict()
     pending = kpis.pending_plan_qty(data, month_end(test_end))
 
     w = Writer(args.out)
@@ -300,6 +309,10 @@ def main(argv=None) -> int:
                              "fill_rate_value_error_pp": chk["fill_rate_value_error_pp"]},
         }, "CompareData")
 
+    for o in opps:
+        w.write(f"opportunities/{o['id']}.json", o, "OpportunityDetail")
+    w.write("opportunities/index.json", opp_summaries, "OpportunitySummary", array=True)
+
     write_frontier(w, data, fit, p2_model, records, sl_ab, sl_p2)
     test_fc = write_forecast_validation(w, data, fit, p2_model, quantiles)
     w.write("validation/features.json", {"model": "lightgbm", "status": "ok",
@@ -318,11 +331,12 @@ def main(argv=None) -> int:
         "released": {"P1": {"avg": k["P1"]["capital_released_avg"], "end": k["P1"]["capital_released_end"]},
                      "P2": {"avg": k["P2"]["capital_released_avg"], "end": k["P2"]["capital_released_end"]}},
         "service": {sid: {n: k[sid][n] for n in ("fill_rate_value", "fill_rate_ab", "stockouts_ab")} for sid in records},
-        "top_opportunities": [],
+        "top_opportunities": sorted(opp_summaries, key=lambda o: -(o["impact_cop"]["value"] or 0))[:5],
     }, "DashboardData")
 
     # ---------- Materiales ----------
-    write_materials(w, data, records, lead_times, p1_params, p2_params, test_fc, quantiles, target_S, pending)
+    write_materials(w, data, records, lead_times, p1_params, p2_params, test_fc, quantiles, target_S, pending,
+                    opp_counts)
     w.write("data/audit.json", audit.build(data, lead_times), "AuditData")
 
     # ---------- Meta (al final: si algo falla antes, no hay meta y la API responde 503) ----------
@@ -370,6 +384,9 @@ def main(argv=None) -> int:
                 "P2 recalcula pronóstico y (s,S) cada cierre de mes con datos hasta ese mes",
                 "D/E: P2 igual a P1; las órdenes ya se emiten al conocer el plan y las cancelaciones llegan 3 días antes",
                 "Excedente ABC medido contra S de P1; D/E contra planes abiertos conocidos al cierre",
+                "Oportunidades: estado real al cierre de nov 2026 con P1 reajustado con todos los datos hasta esa fecha",
+                f"Riesgo de ruptura A/B: probabilidad > {opportunities.STOCKOUT_RISK_THRESHOLD_AB:.0%} de que la demanda "
+                "en el lead time supere la posición; el impacto no incluye costo de parada (no hay datos)",
             ],
             "limitations": [
                 "Datos 100% sintéticos según la hoja Guia del reto",
@@ -403,7 +420,7 @@ def main(argv=None) -> int:
 
 def write_materials(w: Writer, data: Data, records: dict, lead_times: pd.DataFrame, p1_params: pd.DataFrame,
                     p2_params: pd.DataFrame, test_fc: pd.DataFrame, quantiles: pd.DataFrame, target_S: dict,
-                    pending: dict):
+                    pending: dict, opp_counts: dict):
     cat = data.catalog.set_index("id_material")
     train_m = data.monthly[(data.monthly["month"] >= config.TRAIN[0]) & (data.monthly["month"] <= config.TRAIN[1])]
     last_obs = data.monthly[data.monthly["month"] == data.monthly["month"].max()].set_index("id_material")
@@ -424,7 +441,7 @@ def write_materials(w: Writer, data: Data, records: dict, lead_times: pd.DataFra
             "class": klass, "equipment_type": c["tipo_equipo"], "code_type": c["tipo_codigo"],
             "pattern": prof["pattern"], "stock_last": stock_last,
             "capital_last": stock_last * cost if stock_last is not None and pd.notna(cost) else None,
-            "opportunity_count": 0, "data_status": "ok" if has_hist else "insufficient_data",
+            "opportunity_count": int(opp_counts.get(mat, 0)), "data_status": "ok" if has_hist else "insufficient_data",
         })
 
         pol = material_policies(mat, klass, has_hist, hist_params, p1_params, p2_params)
