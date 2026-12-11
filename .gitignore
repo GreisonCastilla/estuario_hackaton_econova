@@ -1,0 +1,15 @@
+# Datos del reto: no se commitean
+*.xlsx
+results/
+
+# Entornos y builds
+.venv/
+__pycache__/
+backend/target/
+frontend/node_modules/
+frontend/dist/
+.env
+
+# Documentos de referencia de terceros (no se publican)
+*.pdf
+*.docx

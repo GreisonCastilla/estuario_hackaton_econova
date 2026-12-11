@@ -1,0 +1,1300 @@
+openapi: 3.1.0
+info:
+  title: RDOP API — Inteligencia de inventarios REFICAR
+  version: 0.1.0
+  description: |
+    API de solo lectura que sirve los resultados del pipeline `analytics/`.
+
+    Reglas del contrato:
+    - Toda respuesta exitosa es `{ "meta": ResponseMeta, "data": ... }`.
+    - Toda cifra de negocio es un `Metric`: `value` es `null` cuando `status` no es `ok`.
+      El front debe mostrar «Datos insuficientes» / «No disponible», nunca 0.
+    - Cada cifra lleva `label` (OBSERVADO, CALCULADO, PREDICCIÓN, SIMULACIÓN, HIPOTÉTICO).
+    - Moneda: COP. Meses `YYYY-MM`, fechas `YYYY-MM-DD`.
+    - Los ejemplos de este archivo son de formato, con valores ficticios: no son resultados.
+servers:
+  - url: http://localhost:8000
+    description: Backend local
+tags:
+  - name: sistema
+  - name: dashboard
+  - name: políticas
+  - name: materiales
+  - name: oportunidades
+  - name: validación
+  - name: what-if
+  - name: recomendaciones
+
+paths:
+  /health:
+    get:
+      tags: [sistema]
+      summary: Estado del servicio
+      operationId: getHealth
+      responses:
+        '200':
+          description: Resultados cargados
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [status, run_id]
+                properties:
+                  status: { type: string, const: ok }
+                  run_id: { type: string }
+        '503':
+          description: El backend arrancó pero no encontró `results/`
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  status: { type: string, const: no_results }
+
+  /api/meta:
+    get:
+      tags: [sistema]
+      summary: Manifiesto de la corrida, escenarios, etiquetas y módulos
+      operationId: getMeta
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/Envelope'
+                  - properties:
+                      data: { $ref: '#/components/schemas/MetaData' }
+        '503': { $ref: '#/components/responses/NotLoaded' }
+
+  /api/data/audit:
+    get:
+      tags: [sistema]
+      summary: Calidad y cobertura de los datos del Excel
+      operationId: getAudit
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/Envelope'
+                  - properties:
+                      data: { $ref: '#/components/schemas/AuditData' }
+        '503': { $ref: '#/components/responses/NotLoaded' }
+
+  /api/dashboard:
+    get:
+      tags: [dashboard]
+      summary: KPIs ejecutivos y principales oportunidades
+      operationId: getDashboard
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/Envelope'
+                  - properties:
+                      data: { $ref: '#/components/schemas/DashboardData' }
+        '503': { $ref: '#/components/responses/NotLoaded' }
+
+  /api/policies/compare:
+    get:
+      tags: [políticas]
+      summary: KPIs y series mensuales de P0_obs, P0_sim, P1 y P2 en el período de prueba
+      operationId: getPolicyComparison
+      parameters:
+        - $ref: '#/components/parameters/ClassGroup'
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/Envelope'
+                  - properties:
+                      data: { $ref: '#/components/schemas/CompareData' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '503': { $ref: '#/components/responses/NotLoaded' }
+
+  /api/policies/frontier:
+    get:
+      tags: [políticas]
+      summary: Frontera capital promedio vs. fill rate, barriendo el nivel de servicio objetivo
+      operationId: getFrontier
+      parameters:
+        - $ref: '#/components/parameters/ClassGroup'
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/Envelope'
+                  - properties:
+                      data: { $ref: '#/components/schemas/FrontierData' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '503': { $ref: '#/components/responses/NotLoaded' }
+
+  /api/policies/sensitivity:
+    get:
+      tags: [políticas]
+      summary: Sensibilidad (tornado) del capital liberado y del fill rate A/B
+      operationId: getSensitivity
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/Envelope'
+                  - properties:
+                      data: { $ref: '#/components/schemas/SensitivityData' }
+        '503': { $ref: '#/components/responses/NotLoaded' }
+
+  /api/materials:
+    get:
+      tags: [materiales]
+      summary: Lista de materiales con filtros
+      operationId: listMaterials
+      parameters:
+        - name: class
+          in: query
+          description: Una o varias clases separadas por coma
+          schema: { type: string, example: 'A,B' }
+        - name: family
+          in: query
+          schema: { type: string }
+        - name: pattern
+          in: query
+          schema: { $ref: '#/components/schemas/DemandPattern' }
+        - name: q
+          in: query
+          description: Búsqueda en id, descripción y número de parte
+          schema: { type: string }
+        - name: has_opportunity
+          in: query
+          schema: { type: boolean }
+        - name: sort
+          in: query
+          description: Campo de orden; prefijo `-` para descendente
+          schema:
+            type: string
+            enum: [material_id, -material_id, capital_last, -capital_last, opportunity_count, -opportunity_count]
+            default: material_id
+        - $ref: '#/components/parameters/Page'
+        - $ref: '#/components/parameters/PageSize'
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/Envelope'
+                  - properties:
+                      data:
+                        allOf:
+                          - $ref: '#/components/schemas/Page'
+                          - properties:
+                              items:
+                                type: array
+                                items: { $ref: '#/components/schemas/MaterialSummary' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '503': { $ref: '#/components/responses/NotLoaded' }
+
+  /api/materials/{material_id}:
+    get:
+      tags: [materiales]
+      summary: Ficha del material con parámetros y KPIs por escenario
+      operationId: getMaterial
+      parameters:
+        - $ref: '#/components/parameters/MaterialId'
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/Envelope'
+                  - properties:
+                      data: { $ref: '#/components/schemas/MaterialDetail' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '503': { $ref: '#/components/responses/NotLoaded' }
+
+  /api/materials/{material_id}/series:
+    get:
+      tags: [materiales]
+      summary: Serie observada, trayectorias simuladas y pronósticos del material
+      operationId: getMaterialSeries
+      parameters:
+        - $ref: '#/components/parameters/MaterialId'
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/Envelope'
+                  - properties:
+                      data: { $ref: '#/components/schemas/MaterialSeries' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '503': { $ref: '#/components/responses/NotLoaded' }
+
+  /api/materials/{material_id}/purchase-orders:
+    get:
+      tags: [materiales]
+      summary: Órdenes de compra del material (hoja Compras)
+      operationId: getMaterialOrders
+      parameters:
+        - $ref: '#/components/parameters/MaterialId'
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/Envelope'
+                  - properties:
+                      data:
+                        type: object
+                        required: [material_id, items]
+                        properties:
+                          material_id: { type: string }
+                          items:
+                            type: array
+                            items: { $ref: '#/components/schemas/PurchaseOrder' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '503': { $ref: '#/components/responses/NotLoaded' }
+
+  /api/materials/{material_id}/plans:
+    get:
+      tags: [materiales]
+      summary: Planes de mantenimiento y paradas del material (hoja Planes)
+      operationId: getMaterialPlans
+      parameters:
+        - $ref: '#/components/parameters/MaterialId'
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/Envelope'
+                  - properties:
+                      data:
+                        type: object
+                        required: [material_id, items]
+                        properties:
+                          material_id: { type: string }
+                          items:
+                            type: array
+                            items: { $ref: '#/components/schemas/Plan' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '503': { $ref: '#/components/responses/NotLoaded' }
+
+  /api/opportunities:
+    get:
+      tags: [oportunidades]
+      summary: Oportunidades detectadas, con filtros y orden
+      operationId: listOpportunities
+      parameters:
+        - name: type
+          in: query
+          schema: { $ref: '#/components/schemas/OpportunityType' }
+        - name: class
+          in: query
+          description: Una o varias clases separadas por coma
+          schema: { type: string }
+        - name: risk
+          in: query
+          schema: { $ref: '#/components/schemas/RiskLevel' }
+        - name: material_id
+          in: query
+          schema: { type: string }
+        - name: sort
+          in: query
+          schema:
+            type: string
+            enum: [-impact_cop, impact_cop, -risk_probability, material_id]
+            default: -impact_cop
+        - $ref: '#/components/parameters/Page'
+        - $ref: '#/components/parameters/PageSize'
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/Envelope'
+                  - properties:
+                      data:
+                        allOf:
+                          - $ref: '#/components/schemas/Page'
+                          - properties:
+                              totals:
+                                description: Suma de impacto por tipo sobre todo el filtro (no solo la página)
+                                type: array
+                                items:
+                                  type: object
+                                  required: [type, count, impact_cop]
+                                  properties:
+                                    type: { $ref: '#/components/schemas/OpportunityType' }
+                                    count: { type: integer }
+                                    impact_cop: { $ref: '#/components/schemas/Metric' }
+                              items:
+                                type: array
+                                items: { $ref: '#/components/schemas/OpportunitySummary' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '503': { $ref: '#/components/responses/NotLoaded' }
+
+  /api/opportunities/{opportunity_id}:
+    get:
+      tags: [oportunidades]
+      summary: Detalle de una oportunidad con registros de origen
+      operationId: getOpportunity
+      parameters:
+        - name: opportunity_id
+          in: path
+          required: true
+          schema: { type: string, example: 'OPP-excess-MAT-031' }
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/Envelope'
+                  - properties:
+                      data: { $ref: '#/components/schemas/OpportunityDetail' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '503': { $ref: '#/components/responses/NotLoaded' }
+
+  /api/validation/forecast:
+    get:
+      tags: [validación]
+      summary: WAPE y sesgo por modelo, agrupado por clase, patrón o global
+      operationId: getForecastValidation
+      parameters:
+        - name: group_by
+          in: query
+          schema:
+            type: string
+            enum: [global, class, pattern]
+            default: global
+        - name: period
+          in: query
+          description: Período evaluado
+          schema:
+            type: string
+            enum: [internal_validation, test]
+            default: test
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/Envelope'
+                  - properties:
+                      data: { $ref: '#/components/schemas/ForecastValidationData' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '503': { $ref: '#/components/responses/NotLoaded' }
+
+  /api/validation/engine:
+    get:
+      tags: [validación]
+      summary: P0 simulado vs. P0 observado (credibilidad del motor)
+      operationId: getEngineValidation
+      parameters:
+        - $ref: '#/components/parameters/ClassGroup'
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/Envelope'
+                  - properties:
+                      data: { $ref: '#/components/schemas/EngineValidationData' }
+        '503': { $ref: '#/components/responses/NotLoaded' }
+
+  /api/validation/feature-importance:
+    get:
+      tags: [validación]
+      summary: Importancia de variables del modelo LightGBM (P2)
+      operationId: getFeatureImportance
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/Envelope'
+                  - properties:
+                      data: { $ref: '#/components/schemas/FeatureImportanceData' }
+        '503': { $ref: '#/components/responses/NotLoaded' }
+
+  /api/whatif/options:
+    get:
+      tags: [what-if]
+      summary: Materiales y valores de supuestos disponibles (grilla precalculada)
+      operationId: getWhatIfOptions
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/Envelope'
+                  - properties:
+                      data: { $ref: '#/components/schemas/WhatIfOptions' }
+        '503': { $ref: '#/components/responses/NotLoaded' }
+
+  /api/whatif:
+    get:
+      tags: [what-if]
+      summary: Resultado HIPOTÉTICO de un material bajo supuestos de la grilla
+      operationId: getWhatIf
+      parameters:
+        - name: material_id
+          in: query
+          required: true
+          schema: { type: string }
+        - name: lead_time_delay_days
+          in: query
+          required: true
+          schema: { type: integer, enum: [0, 15, 30, 60, 90] }
+        - name: demand_factor
+          in: query
+          required: true
+          schema: { type: number, enum: [1.0, 1.5, 2.0] }
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/Envelope'
+                  - properties:
+                      data: { $ref: '#/components/schemas/WhatIfResult' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '503': { $ref: '#/components/responses/NotLoaded' }
+
+  /api/recommendations:
+    get:
+      tags: [recomendaciones]
+      summary: Parámetros y compras sugeridas al 01/12/2026
+      operationId: getRecommendations
+      parameters:
+        - name: scenario
+          in: query
+          schema:
+            type: string
+            enum: [P1, P2]
+            default: P2
+        - name: action
+          in: query
+          description: Filtra por acción sugerida
+          schema:
+            type: string
+            enum: [order, review_open_order, reduce, none]
+        - name: class
+          in: query
+          schema: { type: string }
+        - $ref: '#/components/parameters/Page'
+        - $ref: '#/components/parameters/PageSize'
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/Envelope'
+                  - properties:
+                      data:
+                        allOf:
+                          - $ref: '#/components/schemas/Page'
+                          - properties:
+                              as_of: { type: string, format: date, example: '2026-12-01' }
+                              scenario: { type: string, enum: [P1, P2] }
+                              items:
+                                type: array
+                                items: { $ref: '#/components/schemas/Recommendation' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '503': { $ref: '#/components/responses/NotLoaded' }
+
+components:
+  parameters:
+    ClassGroup:
+      name: class_group
+      in: query
+      description: Grupo de clases precalculado
+      schema: { $ref: '#/components/schemas/ClassGroup' }
+    MaterialId:
+      name: material_id
+      in: path
+      required: true
+      schema: { type: string, pattern: '^MAT-[0-9]{3}$', example: 'MAT-001' }
+    Page:
+      name: page
+      in: query
+      schema: { type: integer, minimum: 1, default: 1 }
+    PageSize:
+      name: page_size
+      in: query
+      schema: { type: integer, minimum: 1, maximum: 200, default: 50 }
+
+  responses:
+    BadRequest:
+      description: Parámetro inválido
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/Error' }
+    NotFound:
+      description: Recurso inexistente
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/Error' }
+    NotLoaded:
+      description: No hay resultados cargados (código RESULTS_NOT_LOADED)
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/Error' }
+
+  schemas:
+    # ---------- Comunes ----------
+    Envelope:
+      type: object
+      required: [meta, data]
+      properties:
+        meta: { $ref: '#/components/schemas/ResponseMeta' }
+        data: {}
+    ResponseMeta:
+      type: object
+      required: [run_id, generated_at, currency, source]
+      properties:
+        run_id: { type: string, example: '20261211-1530-a1b2c3d' }
+        generated_at: { type: string, format: date-time }
+        currency: { type: string, const: COP }
+        source:
+          type: string
+          enum: [pipeline, mock]
+          description: '`mock` solo en servidores simulados; el front debe mostrar una banda "DATOS DE PRUEBA"'
+    Error:
+      type: object
+      required: [error]
+      properties:
+        error:
+          type: object
+          required: [code, message]
+          properties:
+            code:
+              type: string
+              enum: [BAD_REQUEST, NOT_FOUND, RESULTS_NOT_LOADED, INTERNAL]
+            message: { type: string }
+            details: { type: object, additionalProperties: true }
+    Page:
+      type: object
+      required: [page, page_size, total]
+      properties:
+        page: { type: integer }
+        page_size: { type: integer }
+        total: { type: integer }
+    DataLabel:
+      type: string
+      enum: [OBSERVADO, CALCULADO, PREDICCIÓN, SIMULACIÓN, HIPOTÉTICO]
+    DataStatus:
+      type: string
+      enum: [ok, insufficient_data, not_available]
+    Unit:
+      type: string
+      description: '`units` = unidades de medida del propio material; nunca se agrega entre materiales'
+      enum: [COP, ratio, count, months, days, units]
+    Metric:
+      type: object
+      description: Cifra de negocio con tipo, estado y referencia a su definición
+      required: [value, unit, label, status]
+      properties:
+        value: { type: [number, 'null'] }
+        unit: { $ref: '#/components/schemas/Unit' }
+        label: { $ref: '#/components/schemas/DataLabel' }
+        status: { $ref: '#/components/schemas/DataStatus' }
+        definition_ref: { type: string, example: 'plan.md#7.1' }
+        note: { type: [string, 'null'], example: 'Proxy: no existe indicador de urgencia en los datos' }
+      example: { value: 1234567890, unit: COP, label: CALCULADO, status: ok, definition_ref: 'plan.md#7.1', note: null }
+    ScenarioId:
+      type: string
+      enum: [P0_obs, P0_sim, P1, P2]
+    MaterialClass:
+      type: string
+      enum: [A, B, C, D, E]
+    ClassGroup:
+      type: string
+      enum: [ALL, A, B, C, D, E, AB, ABC]
+      default: ALL
+    DemandPattern:
+      type: string
+      description: Clasificación ADI/CV² (Syntetos-Boylan)
+      enum: [smooth, erratic, intermittent, lumpy, no_demand, insufficient_history]
+    RiskLevel:
+      type: string
+      enum: [low, medium, high]
+    Month:
+      type: string
+      pattern: '^[0-9]{4}-[0-9]{2}$'
+      example: '2026-03'
+
+    # ---------- Meta y auditoría ----------
+    MetaData:
+      type: object
+      required: [manifest, scenarios, labels, modules]
+      properties:
+        manifest: { $ref: '#/components/schemas/RunManifest' }
+        scenarios:
+          type: array
+          items:
+            type: object
+            required: [id, name, description, label]
+            properties:
+              id: { $ref: '#/components/schemas/ScenarioId' }
+              name: { type: string, example: 'Optimización estadística' }
+              description: { type: string }
+              label: { $ref: '#/components/schemas/DataLabel' }
+        labels:
+          type: array
+          items:
+            type: object
+            required: [id, description]
+            properties:
+              id: { $ref: '#/components/schemas/DataLabel' }
+              description: { type: string }
+        modules:
+          type: array
+          items: { $ref: '#/components/schemas/ModuleStatus' }
+    RunManifest:
+      type: object
+      required: [run_id, generated_at, code_version, excel_sha256, periods, parameters, assumptions, limitations]
+      properties:
+        run_id: { type: string }
+        generated_at: { type: string, format: date-time }
+        code_version: { type: string, description: 'git SHA' }
+        excel_sha256: { type: string }
+        periods:
+          type: object
+          required: [train, internal_validation, test, recommendation_as_of]
+          properties:
+            train: { $ref: '#/components/schemas/Period' }
+            internal_validation: { $ref: '#/components/schemas/Period' }
+            test: { $ref: '#/components/schemas/Period' }
+            recommendation_as_of: { type: string, format: date }
+        parameters:
+          type: object
+          description: Niveles de servicio por clase, tolerancia del motor, grilla what-if, semilla
+          additionalProperties: true
+        assumptions: { type: array, items: { type: string } }
+        limitations: { type: array, items: { type: string } }
+    Period:
+      type: object
+      required: [start, end]
+      properties:
+        start: { $ref: '#/components/schemas/Month' }
+        end: { $ref: '#/components/schemas/Month' }
+    ModuleStatus:
+      type: object
+      required: [id, name, status]
+      properties:
+        id: { type: string, example: 'survival' }
+        name: { type: string, example: 'Modelos de supervivencia' }
+        status:
+          type: string
+          enum: [available, optional, pending_data]
+        missing_inputs:
+          type: array
+          items: { type: string }
+          example: ['historial de fallas', 'horas de operación', 'relación equipo-repuesto']
+    AuditData:
+      type: object
+      required: [sheets, coverage, blanks, warnings]
+      properties:
+        sheets:
+          type: array
+          items:
+            type: object
+            required: [name, rows, columns, used_for]
+            properties:
+              name: { type: string }
+              rows: { type: integer }
+              columns: { type: integer }
+              used_for: { type: string }
+        coverage:
+          type: object
+          properties:
+            materials_total: { type: integer }
+            materials_with_history: { type: integer }
+            materials_new: { type: integer }
+            months: { $ref: '#/components/schemas/Period' }
+            open_orders_at_test_start: { type: integer }
+            materials_by_class:
+              type: object
+              additionalProperties: { type: integer }
+        blanks:
+          type: array
+          items:
+            type: object
+            required: [sheet, column, count, meaning]
+            properties:
+              sheet: { type: string }
+              column: { type: string }
+              count: { type: integer }
+              meaning: { type: string, example: 'No aplica: materiales D/E no tienen PP/SM' }
+        warnings:
+          type: array
+          items:
+            type: object
+            required: [code, message]
+            properties:
+              code: { type: string }
+              message: { type: string }
+              count: { type: integer }
+
+    # ---------- Dashboard ----------
+    DashboardData:
+      type: object
+      required: [period, current, released, service, top_opportunities]
+      properties:
+        period: { $ref: '#/components/schemas/Period' }
+        current:
+          type: object
+          description: P0 observado
+          required: [capital_end, capital_avg, capital_in_transit_end, excess_value, no_movement_value]
+          properties:
+            capital_end: { $ref: '#/components/schemas/Metric' }
+            capital_avg: { $ref: '#/components/schemas/Metric' }
+            capital_in_transit_end: { $ref: '#/components/schemas/Metric' }
+            excess_value: { $ref: '#/components/schemas/Metric' }
+            no_movement_value: { $ref: '#/components/schemas/Metric' }
+        released:
+          type: object
+          description: Capital liberado frente a P0 simulado
+          required: [P1, P2]
+          properties:
+            P1: { $ref: '#/components/schemas/CapitalReleased' }
+            P2: { $ref: '#/components/schemas/CapitalReleased' }
+        service:
+          type: object
+          description: Fill rate y rupturas por escenario
+          additionalProperties:
+            type: object
+            properties:
+              fill_rate_value: { $ref: '#/components/schemas/Metric' }
+              fill_rate_ab: { $ref: '#/components/schemas/Metric' }
+              stockouts_ab: { $ref: '#/components/schemas/Metric' }
+        top_opportunities:
+          type: array
+          maxItems: 5
+          items: { $ref: '#/components/schemas/OpportunitySummary' }
+    CapitalReleased:
+      type: object
+      required: [avg, end]
+      properties:
+        avg: { $ref: '#/components/schemas/Metric' }
+        end: { $ref: '#/components/schemas/Metric' }
+
+    # ---------- Políticas ----------
+    ScenarioKpis:
+      type: object
+      description: Definiciones en plan.md §7
+      required: [capital_avg, capital_end, capital_in_transit_avg, capital_released_avg, capital_released_end,
+                 excess_value, fill_rate_value, fill_rate_ab, fill_rate_lines, stockouts_ab,
+                 urgent_orders_proxy, unnecessary_orders_proxy, coverage_months, no_movement_value]
+      properties:
+        capital_avg: { $ref: '#/components/schemas/Metric' }
+        capital_end: { $ref: '#/components/schemas/Metric' }
+        capital_in_transit_avg: { $ref: '#/components/schemas/Metric' }
+        capital_released_avg: { $ref: '#/components/schemas/Metric' }
+        capital_released_end: { $ref: '#/components/schemas/Metric' }
+        excess_value: { $ref: '#/components/schemas/Metric' }
+        fill_rate_value: { $ref: '#/components/schemas/Metric' }
+        fill_rate_ab: { $ref: '#/components/schemas/Metric' }
+        fill_rate_lines: { $ref: '#/components/schemas/Metric' }
+        stockouts_ab: { $ref: '#/components/schemas/Metric' }
+        urgent_orders_proxy: { $ref: '#/components/schemas/Metric' }
+        unnecessary_orders_proxy: { $ref: '#/components/schemas/Metric' }
+        coverage_months: { $ref: '#/components/schemas/Metric' }
+        no_movement_value: { $ref: '#/components/schemas/Metric' }
+    MonthlyPoint:
+      type: object
+      description: Agregados del mes en COP y conteos. `null` = no calculable.
+      required: [month, capital, capital_in_transit, demand_value, served_value, shortage_value, stockouts_ab, orders_count]
+      properties:
+        month: { $ref: '#/components/schemas/Month' }
+        capital: { type: [number, 'null'] }
+        capital_in_transit: { type: [number, 'null'] }
+        demand_value: { type: [number, 'null'] }
+        served_value: { type: [number, 'null'] }
+        shortage_value: { type: [number, 'null'] }
+        fill_rate_value: { type: [number, 'null'] }
+        stockouts_ab: { type: [integer, 'null'] }
+        orders_count: { type: [integer, 'null'] }
+    ScenarioResult:
+      type: object
+      required: [scenario, label, kpis, monthly]
+      properties:
+        scenario: { $ref: '#/components/schemas/ScenarioId' }
+        label: { $ref: '#/components/schemas/DataLabel' }
+        kpis: { $ref: '#/components/schemas/ScenarioKpis' }
+        monthly:
+          type: array
+          items: { $ref: '#/components/schemas/MonthlyPoint' }
+    CompareData:
+      type: object
+      required: [class_group, period, scenarios, engine_check]
+      properties:
+        class_group: { $ref: '#/components/schemas/ClassGroup' }
+        period: { $ref: '#/components/schemas/Period' }
+        scenarios:
+          type: array
+          items: { $ref: '#/components/schemas/ScenarioResult' }
+        engine_check:
+          type: object
+          required: [passed, tolerance_pct]
+          properties:
+            passed: { type: boolean }
+            tolerance_pct: { type: number, example: 10 }
+            capital_avg_error_pct: { type: [number, 'null'] }
+            fill_rate_value_error_pp: { type: [number, 'null'] }
+    FrontierData:
+      type: object
+      required: [class_group, curves, p0_points]
+      properties:
+        class_group: { $ref: '#/components/schemas/ClassGroup' }
+        curves:
+          type: array
+          items:
+            type: object
+            required: [scenario, points]
+            properties:
+              scenario: { type: string, enum: [P1, P2] }
+              points:
+                type: array
+                items:
+                  type: object
+                  required: [service_level_target, capital_avg, fill_rate]
+                  properties:
+                    service_level_target: { type: number, example: 0.95 }
+                    capital_avg: { type: [number, 'null'] }
+                    fill_rate: { type: [number, 'null'], description: 'Fill rate valorizado del grupo' }
+                    is_selected: { type: boolean, description: 'Nivel usado en compare' }
+        p0_points:
+          type: array
+          items:
+            type: object
+            required: [scenario, capital_avg, fill_rate]
+            properties:
+              scenario: { type: string, enum: [P0_obs, P0_sim] }
+              capital_avg: { type: [number, 'null'] }
+              fill_rate: { type: [number, 'null'] }
+    SensitivityData:
+      type: object
+      required: [scenario, items]
+      properties:
+        scenario: { type: string, enum: [P1, P2] }
+        label: { type: string, const: SIMULACIÓN }
+        items:
+          type: array
+          items:
+            type: object
+            required: [parameter, low_change_pct, high_change_pct, kpi, base, at_low, at_high]
+            properties:
+              parameter: { type: string, enum: [lead_time, service_level, unit_cost] }
+              low_change_pct: { type: number, example: -20 }
+              high_change_pct: { type: number, example: 20 }
+              kpi: { type: string, enum: [capital_released_avg, fill_rate_ab] }
+              base: { type: [number, 'null'] }
+              at_low: { type: [number, 'null'] }
+              at_high: { type: [number, 'null'] }
+
+    # ---------- Materiales ----------
+    MaterialSummary:
+      type: object
+      required: [material_id, description, family, unit, class, code_type, pattern, data_status]
+      properties:
+        material_id: { type: string }
+        description: { type: string }
+        family: { type: string }
+        unit: { type: string, example: 'KIT' }
+        class: { $ref: '#/components/schemas/MaterialClass' }
+        equipment_type: { type: [string, 'null'] }
+        code_type: { type: string, enum: [Existente, Nuevo] }
+        pattern: { $ref: '#/components/schemas/DemandPattern' }
+        stock_last: { type: [number, 'null'], description: 'En unidades del material, último mes observado' }
+        capital_last: { type: [number, 'null'], description: 'COP' }
+        opportunity_count: { type: integer }
+        data_status: { $ref: '#/components/schemas/DataStatus' }
+    MaterialDetail:
+      type: object
+      required: [catalog, demand_profile, lead_time, policies, kpis_by_scenario]
+      properties:
+        catalog:
+          type: object
+          required: [material_id, description, family, unit, class]
+          properties:
+            material_id: { type: string }
+            description: { type: string }
+            part_number: { type: [string, 'null'] }
+            brand: { type: [string, 'null'] }
+            family: { type: string }
+            unit: { type: string }
+            class: { $ref: '#/components/schemas/MaterialClass' }
+            equipment_id: { type: [string, 'null'] }
+            equipment_type: { type: [string, 'null'] }
+            critical_operational: { type: boolean }
+            critical_process: { type: boolean }
+            code_type: { type: string, enum: [Existente, Nuevo] }
+            installed_qty: { type: [number, 'null'] }
+            nominal_lead_time_days: { type: [number, 'null'] }
+            unit_cost_cop: { type: [number, 'null'] }
+            supplier_id: { type: [string, 'null'] }
+        demand_profile:
+          type: object
+          required: [pattern, data_status]
+          properties:
+            pattern: { $ref: '#/components/schemas/DemandPattern' }
+            adi: { type: [number, 'null'], description: 'Intervalo medio entre demandas (meses)' }
+            cv2: { type: [number, 'null'] }
+            months_with_demand: { type: [integer, 'null'] }
+            mean_monthly_demand: { type: [number, 'null'], description: 'Unidades del material' }
+            data_status: { $ref: '#/components/schemas/DataStatus' }
+        lead_time:
+          type: object
+          required: [source]
+          properties:
+            p50_days: { type: [number, 'null'] }
+            p90_days: { type: [number, 'null'] }
+            n_orders: { type: integer }
+            source: { type: string, enum: [empirical, nominal, not_available] }
+        policies:
+          type: array
+          items: { $ref: '#/components/schemas/PolicyParams' }
+        kpis_by_scenario:
+          type: object
+          description: Claves P0_obs, P0_sim, P1, P2
+          additionalProperties: { $ref: '#/components/schemas/ScenarioKpis' }
+    PolicyParams:
+      type: object
+      required: [scenario, status]
+      properties:
+        scenario: { type: string, enum: [P0_sim, P1, P2] }
+        s: { type: [number, 'null'], description: 'Punto de pedido (unidades del material)' }
+        S: { type: [number, 'null'], description: 'Nivel objetivo / stock máximo' }
+        safety_stock: { type: [number, 'null'] }
+        forecast_model: { type: [string, 'null'], example: 'sba' }
+        service_level_target: { type: [number, 'null'] }
+        requires_technical_approval: { type: boolean }
+        status: { $ref: '#/components/schemas/DataStatus' }
+        note: { type: [string, 'null'] }
+    MaterialSeries:
+      type: object
+      required: [material_id, unit, observed, simulated, forecasts]
+      properties:
+        material_id: { type: string }
+        unit: { type: string }
+        observed:
+          type: array
+          description: Historico_mensual tal cual (OBSERVADO)
+          items:
+            type: object
+            required: [month]
+            properties:
+              month: { $ref: '#/components/schemas/Month' }
+              opening_stock: { type: [number, 'null'] }
+              receipts: { type: [number, 'null'] }
+              demand: { type: [number, 'null'] }
+              served: { type: [number, 'null'] }
+              shortage: { type: [number, 'null'] }
+              closing_stock: { type: [number, 'null'] }
+              in_transit: { type: [number, 'null'] }
+              pp_hist: { type: [number, 'null'] }
+              sm_hist: { type: [number, 'null'] }
+        simulated:
+          type: object
+          description: Claves P0_sim, P1, P2 (SIMULACIÓN, período de prueba)
+          additionalProperties:
+            type: array
+            items:
+              type: object
+              required: [month]
+              properties:
+                month: { $ref: '#/components/schemas/Month' }
+                closing_stock: { type: [number, 'null'] }
+                served: { type: [number, 'null'] }
+                shortage: { type: [number, 'null'] }
+                ordered_qty: { type: [number, 'null'] }
+                received_qty: { type: [number, 'null'] }
+                position: { type: [number, 'null'] }
+        forecasts:
+          type: array
+          description: Pronósticos con origen móvil en el período de prueba (PREDICCIÓN)
+          items:
+            type: object
+            required: [model, origin_month, month, mean]
+            properties:
+              model: { type: string, example: 'lightgbm' }
+              origin_month: { $ref: '#/components/schemas/Month' }
+              month: { $ref: '#/components/schemas/Month' }
+              mean: { type: [number, 'null'] }
+              q10: { type: [number, 'null'] }
+              q50: { type: [number, 'null'] }
+              q90: { type: [number, 'null'] }
+              used_in: { type: array, items: { type: string, enum: [P1, P2] } }
+    PurchaseOrder:
+      type: object
+      required: [po_id, material_id, origin, issued_on, ordered_qty, status]
+      properties:
+        po_id: { type: string }
+        material_id: { type: string }
+        supplier_id: { type: [string, 'null'] }
+        origin: { type: string, enum: [Reposición, Solicitud planificada] }
+        plan_id: { type: [string, 'null'] }
+        issued_on: { type: string, format: date }
+        promised_on: { type: [string, 'null'], format: date }
+        received_on: { type: [string, 'null'], format: date }
+        ordered_qty: { type: number }
+        received_qty: { type: [number, 'null'] }
+        unit_price_cop: { type: [number, 'null'] }
+        lead_time_days: { type: [number, 'null'] }
+        status: { type: string, enum: [Recibida, Abierta] }
+        period: { type: string, enum: [train, test], description: 'Según fecha de emisión' }
+    Plan:
+      type: object
+      required: [plan_id, material_id, plan_type, known_from, scheduled_on, planned_qty, status]
+      properties:
+        plan_id: { type: string }
+        material_id: { type: string }
+        plan_type: { type: string, example: 'Parada de planta' }
+        known_from: { type: string, format: date, description: 'fecha_planificacion' }
+        scheduled_on: { type: string, format: date }
+        planned_qty: { type: number }
+        status: { type: string, enum: [Ejecutado, Cancelado, Pendiente] }
+        executed_on: { type: [string, 'null'], format: date }
+        cancelled_on: { type: [string, 'null'], format: date }
+
+    # ---------- Oportunidades ----------
+    OpportunityType:
+      type: string
+      enum: [excess, no_movement, unnecessary_open_order, stockout_risk_ab]
+    OpportunitySummary:
+      type: object
+      required: [id, type, material_id, material_description, class, impact_cop, risk, requires_technical_approval]
+      properties:
+        id: { type: string }
+        type: { $ref: '#/components/schemas/OpportunityType' }
+        material_id: { type: string }
+        material_description: { type: string }
+        class: { $ref: '#/components/schemas/MaterialClass' }
+        impact_cop:
+          $ref: '#/components/schemas/Metric'
+        risk: { $ref: '#/components/schemas/RiskLevel' }
+        risk_probability: { type: [number, 'null'], description: 'Solo stockout_risk_ab: P(demanda en LT > posición)' }
+        requires_technical_approval: { type: boolean }
+        fill_rate_before: { type: [number, 'null'] }
+        fill_rate_after: { type: [number, 'null'] }
+        recommended_action: { type: string, example: 'Reducir S de 14 a 5; no reponer hasta consumir excedente' }
+    OpportunityDetail:
+      allOf:
+        - $ref: '#/components/schemas/OpportunitySummary'
+        - type: object
+          required: [rationale, inputs, source_records]
+          properties:
+            rationale: { type: string }
+            inputs:
+              type: object
+              description: Valores usados en la regla (stock, S_P1, costo, LT P90, CV²…)
+              additionalProperties: true
+            source_records:
+              type: array
+              items: { $ref: '#/components/schemas/SourceRecord' }
+    SourceRecord:
+      type: object
+      required: [sheet, key]
+      properties:
+        sheet: { type: string, enum: [Catalogo, Historico_mensual, Compras, Planes] }
+        key: { type: string, example: 'MAT-031|2026-11' }
+        fields:
+          type: object
+          additionalProperties: true
+
+    # ---------- Validación ----------
+    ForecastValidationData:
+      type: object
+      required: [group_by, period, rows, reference_benchmarks]
+      properties:
+        group_by: { type: string, enum: [global, class, pattern] }
+        period: { type: string, enum: [internal_validation, test] }
+        rows:
+          type: array
+          items:
+            type: object
+            required: [group, model, is_benchmark, wape, bias, n_materials]
+            properties:
+              group: { type: string, example: 'A' }
+              model: { type: string, example: 'mean_12m' }
+              is_benchmark: { type: boolean }
+              wape: { type: [number, 'null'] }
+              bias: { type: [number, 'null'] }
+              pinball_q90: { type: [number, 'null'] }
+              n_materials: { type: integer }
+        reference_benchmarks:
+          description: Benchmarks medidos previamente por el equipo (resultado observado, no meta)
+          type: array
+          items:
+            type: object
+            required: [model, wape]
+            properties:
+              model: { type: string }
+              wape: { type: number }
+              source: { type: string }
+    EngineValidationData:
+      type: object
+      required: [class_group, tolerance_pct, passed, kpis, monthly]
+      properties:
+        class_group: { $ref: '#/components/schemas/ClassGroup' }
+        tolerance_pct: { type: number }
+        passed: { type: boolean }
+        kpis:
+          type: array
+          items:
+            type: object
+            required: [kpi, observed, simulated, error_pct, passed]
+            properties:
+              kpi: { type: string, example: 'capital_avg' }
+              observed: { type: [number, 'null'] }
+              simulated: { type: [number, 'null'] }
+              error_pct: { type: [number, 'null'] }
+              passed: { type: boolean }
+        monthly:
+          type: array
+          items:
+            type: object
+            required: [month]
+            properties:
+              month: { $ref: '#/components/schemas/Month' }
+              capital_observed: { type: [number, 'null'] }
+              capital_simulated: { type: [number, 'null'] }
+              fill_rate_observed: { type: [number, 'null'] }
+              fill_rate_simulated: { type: [number, 'null'] }
+    FeatureImportanceData:
+      type: object
+      required: [model, status, features]
+      properties:
+        model: { type: string, example: 'lightgbm' }
+        status: { $ref: '#/components/schemas/DataStatus' }
+        features:
+          type: array
+          items:
+            type: object
+            required: [feature, importance]
+            properties:
+              feature: { type: string, example: 'demand_mean_12m' }
+              importance: { type: number, description: 'Ganancia normalizada (suma 1)' }
+              description: { type: string }
+
+    # ---------- What-if ----------
+    WhatIfOptions:
+      type: object
+      required: [materials, lead_time_delay_days, demand_factor]
+      properties:
+        materials:
+          type: array
+          items:
+            type: object
+            required: [material_id, description, class]
+            properties:
+              material_id: { type: string }
+              description: { type: string }
+              class: { $ref: '#/components/schemas/MaterialClass' }
+        lead_time_delay_days: { type: array, items: { type: integer }, example: [0, 15, 30, 60, 90] }
+        demand_factor: { type: array, items: { type: number }, example: [1.0, 1.5, 2.0] }
+    WhatIfResult:
+      type: object
+      required: [label, material_id, assumptions, scenarios]
+      properties:
+        label: { type: string, const: HIPOTÉTICO }
+        material_id: { type: string }
+        assumptions:
+          type: object
+          required: [lead_time_delay_days, demand_factor]
+          properties:
+            lead_time_delay_days: { type: integer }
+            demand_factor: { type: number }
+            description: { type: string }
+        scenarios:
+          type: array
+          items:
+            type: object
+            required: [scenario, fill_rate, shortage_qty, stockout_months, capital_avg, monthly]
+            properties:
+              scenario: { type: string, enum: [P0_sim, P1, P2] }
+              fill_rate: { $ref: '#/components/schemas/Metric' }
+              shortage_qty: { $ref: '#/components/schemas/Metric' }
+              stockout_months: { $ref: '#/components/schemas/Metric' }
+              capital_avg: { $ref: '#/components/schemas/Metric' }
+              monthly:
+                type: array
+                items:
+                  type: object
+                  required: [month]
+                  properties:
+                    month: { $ref: '#/components/schemas/Month' }
+                    closing_stock: { type: [number, 'null'] }
+                    demand: { type: [number, 'null'] }
+                    served: { type: [number, 'null'] }
+                    shortage: { type: [number, 'null'] }
+
+    # ---------- Recomendaciones ----------
+    Recommendation:
+      type: object
+      required: [material_id, class, action, status, label]
+      properties:
+        material_id: { type: string }
+        description: { type: string }
+        class: { $ref: '#/components/schemas/MaterialClass' }
+        action: { type: string, enum: [order, review_open_order, reduce, none] }
+        s: { type: [number, 'null'] }
+        S: { type: [number, 'null'] }
+        position: { type: [number, 'null'], description: 'Físico + órdenes abiertas al 30/11/2026' }
+        suggested_qty: { type: [number, 'null'] }
+        order_by: { type: [string, 'null'], format: date, description: 'Fecha límite para pedir sin comprometer el servicio' }
+        value_cop: { type: [number, 'null'] }
+        reference_rule:
+          type: object
+          description: 'Regla vigente del catálogo (hoja Parametros) para comparar'
+          properties:
+            pp: { type: [number, 'null'] }
+            sm: { type: [number, 'null'] }
+            suggested_qty: { type: [number, 'null'] }
+        requires_technical_approval: { type: boolean }
+        status: { $ref: '#/components/schemas/DataStatus' }
+        label: { type: string, const: PREDICCIÓN }
+        note: { type: [string, 'null'] }
