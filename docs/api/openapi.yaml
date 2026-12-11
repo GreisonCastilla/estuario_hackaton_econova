@@ -177,7 +177,7 @@ paths:
           schema: { $ref: '#/components/schemas/DemandPattern' }
         - name: q
           in: query
-          description: Búsqueda en id, descripción y número de parte
+          description: Búsqueda sin distinguir mayúsculas en id y descripción
           schema: { type: string }
         - name: has_opportunity
           in: query

@@ -21,23 +21,25 @@ RDOP compara tres políticas de inventario sobre los mismos datos del reto y mue
 | Escenario | Qué es |
 |-----------|--------|
 | **P0** — Política actual | Punto de pedido y stock máximo históricos del Excel. Se muestra el **observado** (datos reales) y el **simulado** (nuestro motor reproduciendo la regla, para validarlo) |
-| **P1** — Estadística | Pronóstico por material (benchmarks y Croston/SBA/TSB), lead time empírico, stock de seguridad y política (s,S) |
-| **P2** — Predictiva | P1 + LightGBM con variables del catálogo, cuantiles de demanda y planes de mantenimiento/parada conocidos a la fecha |
+| **P1** — Estadística | Pronóstico por patrón de demanda (benchmarks y Croston/SBA/TSB), demanda en el lead time por bootstrap con lead times reales y política (s,S). D/E compran por plan descontando el stock no comprometido |
+| **P2** — Predictiva | P1 + LightGBM global con variables del catálogo (compite por patrón de demanda) y re-planificación mensual de (s,S) con los datos hasta cada cierre |
 
 Los tres usan la misma demanda observada, el mismo estado inicial y el mismo motor de simulación mensual.
 
-**Validación temporal**: entrenamiento dic 2021 → nov 2025 (con validación interna dic 2024 → nov 2025); prueba dic 2025 → nov 2026, período que los modelos nunca ven.
+**Validación temporal**: entrenamiento dic 2021 → nov 2025 (con validación interna dic 2024 → nov 2025); prueba dic 2025 → nov 2026, período que los modelos nunca ven. El nivel de servicio de P1 y P2 se elige con una regla aplicada solo a la validación interna. El motor reproduce exactamente la historia observada cuando usa los lead times reales.
 
 ## Funcionalidades
 
 | Módulo | Descripción |
 |--------|-------------|
-| **Comparación P0/P1/P2** | Capital, excedente, fill rate y rupturas A/B por escenario, con evolución mensual |
-| **Dashboard ejecutivo** | Capital inmovilizado, capital liberado, fill rate valorizado y A/B |
-| **Centro de oportunidades** | Exceso de inventario, materiales sin movimiento, órdenes abiertas innecesarias y riesgo de ruptura A/B, con impacto en COP y enlace a los registros de origen |
-| **Validación** | WAPE y sesgo por modelo, clase y patrón de demanda, comparados con los benchmarks; manifiesto de cada corrida |
-| **Detalle por material** | Serie observada, pronósticos, parámetros de cada escenario y órdenes de compra |
-| **What-if** | Retraso de proveedor o pico de demanda en un material, rotulado como escenario **hipotético** |
+| **Comparación P0/P1/P2** | Capital, excedente, fill rate y rupturas A/B por escenario y grupo de clases, con evolución mensual |
+| **Frontera y sensibilidad** | Capital vs. fill rate barriendo el nivel de servicio; tornado de lead time, demanda, costo y nivel de servicio |
+| **Dashboard ejecutivo** | Capital inmovilizado, capital liberado por P1 y P2, fill rate valorizado y A/B, principales oportunidades |
+| **Centro de oportunidades** | Exceso de inventario, materiales sin movimiento, órdenes abiertas innecesarias y riesgo de ruptura A/B sobre el estado real al cierre, con impacto en COP y los registros de origen |
+| **Recomendaciones al 01/12/2026** | Qué pedir, reducir o revisar por material con P1 y P2, con fecha límite y la regla vigente como referencia |
+| **Validación** | Motor vs. realidad; WAPE, sesgo y pinball por modelo, clase y patrón frente a los benchmarks; importancia de variables; manifiesto de cada corrida |
+| **Detalle por material** | Serie observada, trayectorias simuladas, pronósticos con bandas q10–q90, parámetros de cada escenario, órdenes y planes |
+| **What-if** | Retraso de proveedor y multiplicador de demanda en materiales A/B, rotulado como escenario **hipotético** |
 
 Cada cifra lleva su tipo: `OBSERVADO`, `CALCULADO`, `PREDICCIÓN`, `SIMULACIÓN` o `HIPOTÉTICO`. Los montos están en **COP**, la moneda del Excel.
 
@@ -54,9 +56,9 @@ Hackathon_Datos_Reto_de_Bodegas.xlsx
         │
         ▼
 ┌──────────────────────────────────────────────────────┐
-│  analytics/ — Python (batch)                          │
-│  load → features → models → simulate → kpis           │
-│  Croston/SBA/TSB · benchmarks · LightGBM · motor (s,S)│
+│  analytics/ — Python (batch, ~75 s)                   │
+│  load → audit → models/ml → p1/p2 → simulate → kpis   │
+│  → opportunities · recommend · whatif → export        │
 └────────────────────────┬─────────────────────────────┘
                          │  results/ (JSON por endpoint) + manifiesto
                          ▼
@@ -77,7 +79,7 @@ Toda la analítica vive en Python. El backend no recalcula nada y nunca lee el E
 
 ## Instalación
 
-Requisitos: Python 3.11+, y Docker con Docker Compose (o Rust 1.85+ y Node.js 18+ sin Docker).
+Requisitos: Python 3.11+ y Rust 1.85+ (o Docker con Docker Compose).
 
 ```bash
 git clone https://github.com/GreisonCastilla/estuario_hackaton_econova.git
@@ -95,37 +97,35 @@ pip install -r analytics/requirements.txt
 python analytics/run.py --excel Hackathon_Datos_Reto_de_Bodegas.xlsx --out results/
 ```
 
-Genera `results/` (un JSON por endpoint) con KPIs, series mensuales por escenario, oportunidades, métricas de validación y el manifiesto (fecha, versión, hash del Excel, períodos, parámetros, supuestos).
+Tarda alrededor de 75 segundos. Genera `results/` (un JSON por endpoint, validado contra `docs/api/openapi.yaml`) con KPIs, series mensuales por escenario, oportunidades, recomendaciones, what-if, métricas de validación y el manifiesto (fecha, versión, hash del Excel, períodos, parámetros, supuestos). Falla si el motor no reproduce la realidad dentro de la tolerancia.
 
-### 2a. Levantar backend y frontend con Docker
+### 2. Levantar el backend
 
 ```bash
-docker compose up --build
+cd backend
+RESULTS_PATH=../results cargo run --release       # http://localhost:8000
+# PowerShell: $env:RESULTS_PATH="../results"; cargo run --release
 ```
 
-- Frontend: http://localhost:3000
-- API: http://localhost:8000
+El backend carga `results/` al arrancar. Si se vuelve a ejecutar el pipeline, basta con reiniciarlo. Sin `results/`, todas las rutas responden 503.
 
-El backend monta `./results` en modo solo lectura. Si se vuelve a ejecutar el pipeline, basta con reiniciar el backend.
+**Con Docker** (no probado aún en el equipo de desarrollo): `docker compose up --build backend`. El frontend se construye aparte; hasta que esté en el repositorio, levantar solo el servicio `backend`.
 
-### 2b. Sin Docker
+### 3. Pruebas
 
 ```bash
-# Backend
+pytest analytics/tests                 # motor exacto en modo replay, anti-fuga, oportunidades, what-if
 cd backend
-RESULTS_PATH=../results cargo run --release   # http://localhost:8000
-
-# Frontend (otra terminal)
-cd frontend
-npm install
-npm run dev                                                 # http://localhost:3000
+cargo fmt --all -- --check
+cargo clippy --all-targets -- -D warnings
+cargo test
 ```
 
 ---
 
 ## API
 
-Contrato completo: [`docs/api/openapi.yaml`](docs/api/openapi.yaml). Guía para el frontend (mock, tipos, reglas de UI): [`docs/api/README.md`](docs/api/README.md).
+Contrato completo: [`docs/api/openapi.yaml`](docs/api/openapi.yaml). Guía para el frontend (mock, tipos, reglas de UI): [`docs/api/README.md`](docs/api/README.md). Todos los endpoints sirven datos del pipeline; un recurso que el pipeline no haya generado responde 404 con `details.reason = "not_generated"`, nunca una lista vacía.
 
 | Grupo | Rutas |
 |-------|-------|
@@ -153,26 +153,25 @@ Contrato completo: [`docs/api/openapi.yaml`](docs/api/openapi.yaml). Guía para 
 │   └── api/                  ← openapi.yaml + guía para el frontend
 ├── analytics/                ← Python: datos, modelos, simulación, KPIs
 │   ├── requirements.txt
-│   ├── load.py · audit.py · features.py · models.py · policies.py
-│   ├── simulate.py · kpis.py · opportunities.py · whatif.py · recommend.py
-│   ├── export.py
-│   └── run.py
+│   ├── config.py             ← períodos, niveles de servicio, grillas, semilla
+│   ├── load.py · audit.py    ← lectura validada del Excel y auditoría
+│   ├── simulate.py           ← motor mensual (reglas de la hoja Guia)
+│   ├── policies.py           ← estado inicial, P0, (s,S) por bootstrap, lead times
+│   ├── models.py · p1.py     ← benchmarks, Croston/SBA/TSB, selección, P1
+│   ├── ml.py · p2.py         ← LightGBM, re-planificación mensual, P2
+│   ├── kpis.py               ← KPIs de plan.md §7
+│   ├── opportunities.py · recommend.py · whatif.py
+│   ├── export.py             ← escritura validada contra openapi.yaml
+│   ├── run.py                ← punto de entrada
+│   └── tests/
 ├── results/                  ← salida del pipeline (no se commitea)
 ├── backend/                  ← Rust · Axum
-│   ├── Dockerfile
-│   ├── Cargo.toml
-│   └── src/
-│       ├── main.rs · state.rs · envelope.rs · query.rs
-│       └── routes/
-└── frontend/                 ← React · TypeScript
-    ├── Dockerfile
-    ├── nginx.conf
-    └── src/components/
-        ├── ExecutiveDashboard.tsx
-        ├── PolicyComparison.tsx
-        ├── OpportunityCenter.tsx
-        ├── ValidationPanel.tsx
-        └── MaterialDetail.tsx
+│   ├── Dockerfile · Cargo.toml · Cargo.lock
+│   ├── src/
+│   │   ├── main.rs · lib.rs · error.rs · domain.rs · state.rs · query.rs
+│   │   └── routes/           ← un archivo por grupo de endpoints
+│   └── tests/api.rs
+└── frontend/                 ← React · TypeScript (equipo aparte)
 ```
 
 ---
