@@ -88,6 +88,23 @@ fn fixture(name: &str, with_meta: bool) -> PathBuf {
         "whatif/MAT-001_30_1.5.json",
         &json!({"label": "HIPOTÉTICO", "material_id": "MAT-001"}),
     );
+    let rec = |id: &str, class: &str, action: &str, qty: Option<f64>, note: &str| {
+        json!({
+            "material_id": id, "description": format!("Desc {id}"), "class": class, "action": action,
+            "s": 1.0, "S": 4.0, "position": 2.0, "suggested_qty": qty, "order_by": "2026-12-01",
+            "value_cop": qty.map(|q| q * 1_000.5),
+            "reference_rule": {"pp": 2.0, "sm": 5.0, "suggested_qty": 3.0},
+            "requires_technical_approval": class == "A", "status": "ok", "label": "PREDICCIÓN", "note": note
+        })
+    };
+    write(
+        &dir,
+        "recommendations/P2.json",
+        &json!({"as_of": "2026-12-01", "scenario": "P2", "items": [
+            rec("MAT-001", "A", "order", Some(2.0), "pedir; urgente"),
+            rec("MAT-003", "C", "reduce", Some(1.5), "=sobra"),
+        ]}),
+    );
     let _ = metric(None);
     dir
 }
@@ -328,4 +345,51 @@ async fn whatif_outside_grid_is_400() {
     assert!(body["error"]["details"]["lead_time_delay_days"].is_array());
     let (st, _) = get(app_with(&dir), "/api/whatif?material_id=MAT-001").await;
     assert_eq!(st, StatusCode::BAD_REQUEST);
+}
+
+// ---------- Exportación de recomendaciones ----------
+
+async fn get_raw(app: axum::Router, uri: &str) -> (StatusCode, String, String) {
+    let res = app
+        .oneshot(Request::builder().uri(uri).body(Body::empty()).unwrap())
+        .await
+        .unwrap();
+    let status = res.status();
+    let ctype = res
+        .headers()
+        .get(header::CONTENT_TYPE)
+        .map(|v| v.to_str().unwrap().to_owned())
+        .unwrap_or_default();
+    let bytes = res.into_body().collect().await.unwrap().to_bytes();
+    (status, ctype, String::from_utf8(bytes.to_vec()).unwrap())
+}
+
+#[tokio::test]
+async fn export_recommendations_csv() {
+    let dir = fixture("export_ok", true);
+    let (st, ctype, body) = get_raw(app_with(&dir), "/api/recommendations/export").await;
+    assert_eq!(st, StatusCode::OK);
+    assert!(ctype.starts_with("text/csv"));
+    assert!(body.starts_with('\u{feff}'));
+    let lines: Vec<&str> = body.trim_start_matches('\u{feff}').lines().collect();
+    assert_eq!(lines.len(), 3);
+    assert!(lines[0].starts_with("Material;Descripción;Clase;Acción"));
+    assert!(lines[1].contains(";Pedir;2;2026-12-01;2001;"));
+    assert!(lines[1].contains("\"pedir; urgente\""));
+    assert!(lines[1].contains(";Sí;OK;PREDICCIÓN;"));
+    assert!(lines[2].contains(";1,50;"));
+    assert!(lines[2].contains("'=sobra"));
+    assert!(lines[1].ends_with(";P2;2026-12-01;test-run"));
+}
+
+#[tokio::test]
+async fn export_recommendations_filters_and_errors() {
+    let dir = fixture("export_filter", true);
+    let (_, _, body) = get_raw(app_with(&dir), "/api/recommendations/export?action=reduce").await;
+    assert_eq!(body.lines().count(), 2);
+    let (st, _, _) = get_raw(app_with(&dir), "/api/recommendations/export?scenario=P9").await;
+    assert_eq!(st, StatusCode::BAD_REQUEST);
+    let (st, _, body) = get_raw(app_with(&dir), "/api/recommendations/export?scenario=P1").await;
+    assert_eq!(st, StatusCode::NOT_FOUND);
+    assert!(body.contains("not_generated"));
 }

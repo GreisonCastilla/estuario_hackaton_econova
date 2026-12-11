@@ -530,6 +530,36 @@ paths:
         '400': { $ref: '#/components/responses/BadRequest' }
         '503': { $ref: '#/components/responses/NotLoaded' }
 
+  /api/recommendations/export:
+    get:
+      tags: [recomendaciones]
+      summary: Recomendaciones filtradas como CSV para Excel en español
+      description: |
+        Mismos filtros que /api/recommendations, sin paginar. CSV con BOM UTF-8, separador `;`, decimales con coma,
+        encabezados en español, acciones traducidas (Pedir, Revisar OC abierta, Reducir, Sin acción) y columnas de la
+        regla vigente (PP, SM y cantidad de la hoja Parametros), escenario, fecha de corte y corrida.
+        Los textos que empiezan con = + - @ llevan un apóstrofo para que Excel no los interprete como fórmulas.
+      operationId: exportRecommendations
+      parameters:
+        - name: scenario
+          in: query
+          schema: { type: string, enum: [P1, P2], default: P2 }
+        - name: action
+          in: query
+          schema: { type: string, enum: [order, review_open_order, reduce, none] }
+        - name: class
+          in: query
+          schema: { type: string }
+      responses:
+        '200':
+          description: Archivo CSV (Content-Disposition attachment)
+          content:
+            text/csv:
+              schema: { type: string }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '503': { $ref: '#/components/responses/NotLoaded' }
+
 components:
   parameters:
     ClassGroup:

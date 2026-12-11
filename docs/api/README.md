@@ -58,7 +58,7 @@ Regeneren los tipos cada vez que cambie `openapi.yaml`.
 | Centro de oportunidades | `/api/opportunities`, `/api/opportunities/{id}` | Día 2 |
 | Validación de modelos | `/api/validation/forecast`, `/api/validation/feature-importance` | Día 2 |
 | Frontera y sensibilidad | `/api/policies/frontier`, `/api/policies/sensitivity` | Día 2 |
-| Compras sugeridas | `/api/recommendations` | Día 2 |
+| Compras sugeridas | `/api/recommendations`, descarga CSV con `/api/recommendations/export` (mismos filtros) | Día 2 |
 | What-if | `/api/whatif/options`, `/api/whatif` | Día 2 |
 
 ## Gráficas sugeridas

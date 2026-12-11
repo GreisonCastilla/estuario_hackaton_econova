@@ -29,16 +29,15 @@ pub struct PageWindow {
 impl PageParams {
     /// Valida y aplica valores por defecto.
     pub fn window(&self) -> Result<PageWindow, AppError> {
-        let page = parse_u32_in("page", self.page.as_deref(), 1, 1, u32::MAX)?;
-        let page_size = parse_u32_in(
-            "page_size",
-            self.page_size.as_deref(),
-            DEFAULT_PAGE_SIZE,
-            1,
-            MAX_PAGE_SIZE,
-        )?;
-        Ok(PageWindow { page, page_size })
+        page_window(self.page.as_deref(), self.page_size.as_deref())
     }
+}
+
+/// Valida `page` y `page_size` tal como llegan y aplica valores por defecto.
+pub fn page_window(page: Option<&str>, page_size: Option<&str>) -> Result<PageWindow, AppError> {
+    let page = parse_u32_in("page", page, 1, 1, u32::MAX)?;
+    let page_size = parse_u32_in("page_size", page_size, DEFAULT_PAGE_SIZE, 1, MAX_PAGE_SIZE)?;
+    Ok(PageWindow { page, page_size })
 }
 
 fn parse_u32_in(

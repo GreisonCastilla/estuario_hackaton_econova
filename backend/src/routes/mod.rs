@@ -87,6 +87,10 @@ pub fn router(state: SharedState) -> Router {
             "/api/recommendations",
             get(recommendations::get_recommendations),
         )
+        .route(
+            "/api/recommendations/export",
+            get(recommendations::export_recommendations),
+        )
         .fallback(fallback)
         .layer(TraceLayer::new_for_http())
         .layer(cors)
