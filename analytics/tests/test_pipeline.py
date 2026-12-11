@@ -336,3 +336,13 @@ def test_shifted_lead_time():
     lt = whatif.ShiftedLeadTime(lambda *_: 50.0, delay_days=10, scale=1.2)
     assert lt("X", "2025-01-31", "replenishment") == 70.0
     assert whatif.ShiftedLeadTime(lambda *_: None, delay_days=10)("X", "d", "s") is None
+
+
+def test_writer_reset_keeps_output_dir(tmp_path):
+    """En Docker la salida es un volumen montado: se vacía, no se borra."""
+    out = tmp_path / "results"
+    (out / "sub").mkdir(parents=True)
+    (out / "sub" / "a.json").write_text("{}")
+    (out / "b.json").write_text("{}")
+    Writer(out).reset()
+    assert out.is_dir() and list(out.iterdir()) == []

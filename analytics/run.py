@@ -80,6 +80,10 @@ REFERENCE_DEFINITION = ("WAPE en unidades sobre los 90 materiales con historia, 
 
 
 def git_sha() -> str:
+    """Versión del código: RDOP_CODE_VERSION (p. ej. en Docker) o el commit actual de git."""
+    import os
+    if os.environ.get("RDOP_CODE_VERSION"):
+        return os.environ["RDOP_CODE_VERSION"]
     try:
         return subprocess.check_output(["git", "rev-parse", "--short", "HEAD"],
                                        cwd=Path(__file__).parent, text=True,

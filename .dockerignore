@@ -1,0 +1,11 @@
+.git
+.venv
+results
+backend/target
+frontend/node_modules
+frontend/dist
+**/__pycache__
+*.xlsx
+*.pdf
+*.docx
+.env

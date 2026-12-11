@@ -51,9 +51,13 @@ class Writer:
         return Draft202012Validator(root)
 
     def reset(self):
-        if self.out.exists():
-            shutil.rmtree(self.out)
-        self.out.mkdir(parents=True)
+        """Vacía la carpeta de salida sin borrarla (en Docker es un volumen montado)."""
+        self.out.mkdir(parents=True, exist_ok=True)
+        for child in self.out.iterdir():
+            if child.is_dir():
+                shutil.rmtree(child)
+            else:
+                child.unlink()
 
     def write(self, rel_path: str, payload, schema: str, array: bool = False):
         data = clean(payload)

@@ -109,7 +109,17 @@ RESULTS_PATH=../results cargo run --release       # http://localhost:8000
 
 El backend carga `results/` al arrancar. Si se vuelve a ejecutar el pipeline, basta con reiniciarlo. Sin `results/`, todas las rutas responden 503.
 
-**Con Docker** (no probado aún en el equipo de desarrollo): `docker compose up --build backend`. El frontend se construye aparte; hasta que esté en el repositorio, levantar solo el servicio `backend`.
+### Alternativa: todo con Docker
+
+Con el Excel en la raíz (si no existe, Docker crea una carpeta con ese nombre y el pipeline falla):
+
+```bash
+docker compose up --build                       # corre el pipeline y, si termina bien, levanta el backend
+docker compose --profile frontend up --build    # además el frontend, cuando esté en el repositorio
+```
+
+El servicio `analytics` escribe `./results` y termina; `backend` arranca solo si el pipeline terminó sin error.
+**Todavía no se ha probado en una máquina con Docker**: los Dockerfiles y el compose están revisados pero no ejecutados.
 
 ### 3. Pruebas
 
@@ -163,6 +173,8 @@ Contrato completo: [`docs/api/openapi.yaml`](docs/api/openapi.yaml). Guía para 
 │   ├── opportunities.py · recommend.py · whatif.py
 │   ├── export.py             ← escritura validada contra openapi.yaml
 │   ├── run.py                ← punto de entrada
+│   ├── guion.py              ← genera docs/guion_demo.md desde results/
+│   ├── Dockerfile
 │   └── tests/
 ├── results/                  ← salida del pipeline (no se commitea)
 ├── backend/                  ← Rust · Axum

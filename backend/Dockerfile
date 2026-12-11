@@ -2,11 +2,7 @@ FROM rust:1.85-slim AS builder
 
 WORKDIR /app
 
-# Instalar dependencias del sistema necesarias para SQLx
-RUN apt-get update && apt-get install -y --no-install-recommends \
-    pkg-config \
-    libssl-dev \
-    && rm -rf /var/lib/apt/lists/*
+# Sin dependencias del sistema: el backend no usa base de datos ni OpenSSL
 
 # Copiar manifiestos primero para aprovechar caché de capas
 COPY Cargo.toml Cargo.lock ./

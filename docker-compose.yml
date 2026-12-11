@@ -1,9 +1,30 @@
+# docker compose up --build            → corre el pipeline y luego levanta el backend
+# docker compose --profile frontend up → además levanta el frontend (cuando exista en el repo)
+#
+# Requisito: Hackathon_Datos_Reto_de_Bodegas.xlsx en la raíz ANTES de levantar
+# (si no existe, Docker crea una carpeta con ese nombre y el pipeline falla).
+
 services:
+  analytics:
+    build:
+      context: .
+      dockerfile: analytics/Dockerfile
+    container_name: rdop-analytics
+    volumes:
+      - ./Hackathon_Datos_Reto_de_Bodegas.xlsx:/app/input/datos.xlsx:ro
+      - ./results:/app/results
+    environment:
+      - RDOP_CODE_VERSION=${RDOP_CODE_VERSION:-docker}
+    restart: "no"
+
   backend:
     build:
       context: ./backend
       dockerfile: Dockerfile
     container_name: rdop-backend
+    depends_on:
+      analytics:
+        condition: service_completed_successfully
     ports:
       - "8000:8000"
     volumes:
@@ -19,6 +40,7 @@ services:
       retries: 5
 
   frontend:
+    profiles: ["frontend"]
     build:
       context: ./frontend
       dockerfile: Dockerfile
