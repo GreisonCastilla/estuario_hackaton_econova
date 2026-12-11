@@ -14,6 +14,16 @@ npx @stoplight/prism-cli mock docs/api/openapi.yaml
 npx openapi-typescript docs/api/openapi.yaml -o frontend/src/api/schema.d.ts
 ```
 
+### Con datos reales, sin Excel ni Python
+
+Cada corrida publicada está en las [releases del repositorio](https://github.com/GreisonCastilla/estuario_hackaton_econova/releases)
+(`results-<run_id>.zip`). Descomprímanla en `results/` y levanten el backend:
+
+```bash
+mkdir results && unzip results-<run_id>.zip -d results
+cd backend && RESULTS_PATH=../results cargo run --release      # http://localhost:8000
+```
+
 Configuren la URL base por variable (`VITE_API_BASE`): `http://localhost:4010` con el mock y `http://localhost:8000` con el backend real.
 Regeneren los tipos cada vez que cambie `openapi.yaml`.
 
