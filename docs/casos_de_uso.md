@@ -96,6 +96,9 @@ Los endpoints están definidos en `docs/api/openapi.yaml`.
 - **Flujo**: `/api/recommendations?scenario=P1|P2&action=order` → por material: `s`, `S`, posición, cantidad sugerida, fecha límite de pedido, aviso A/B.
 - **Datos faltantes**: materiales nuevos sin historia → `status = insufficient_data` y la regla de catálogo como referencia.
 - **Etiqueta**: `PREDICCIÓN`.
+- **Acciones**: `review_open_order` (OC abiertas que sobran), `reduce` (stock sobre S o sin plan asignado),
+  `order` (posición en s o menos; D/E: planes abiertos sin cubrir, con fecha límite por lead time P90) y `none`
+  (con la fecha estimada en que se llegaría a s).
 
 ## CU-11 — Evaluar un escenario hipotético
 - **Flujo**

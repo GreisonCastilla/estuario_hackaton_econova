@@ -1281,6 +1281,16 @@ components:
                     shortage: { type: [number, 'null'] }
 
     # ---------- Recomendaciones ----------
+    RecommendationsFile:
+      type: object
+      description: 'Archivo recommendations/{P1|P2}.json que el backend filtra y pagina'
+      required: [as_of, scenario, items]
+      properties:
+        as_of: { type: string, format: date }
+        scenario: { type: string, enum: [P1, P2] }
+        items:
+          type: array
+          items: { $ref: '#/components/schemas/Recommendation' }
     Recommendation:
       type: object
       required: [material_id, class, action, status, label]

@@ -262,3 +262,45 @@ def test_expected_fill_rate():
     assert opportunities.expected_fill_rate(draws, 4) == 1.0
     assert opportunities.expected_fill_rate(draws, 2) == pytest.approx(1 - (2 / 3) / 2)
     assert opportunities.expected_fill_rate(np.zeros(3), 1) is None
+
+
+# ---------- Recomendaciones ----------
+
+import recommend  # noqa: E402
+
+
+@pytest.fixture(scope="module")
+def recs_p1(data):
+    state = opportunities.current_state(data, 0.99)
+    return recommend.build(data, "P1", state, state.params)
+
+
+@needs_excel
+def test_recommendations_cover_catalog_and_are_predictions(data, recs_p1):
+    assert recs_p1["as_of"] == config.RECOMMENDATION_AS_OF
+    assert len(recs_p1["items"]) == len(data.catalog)
+    assert all(i["label"] == "PREDICCIÓN" for i in recs_p1["items"])
+
+
+@needs_excel
+def test_new_materials_are_insufficient_data(data, recs_p1):
+    new = set(data.catalog.loc[data.catalog["tipo_codigo"] == "Nuevo", "id_material"])
+    for i in recs_p1["items"]:
+        if i["material_id"] in new:
+            assert i["status"] == "insufficient_data" and i["suggested_qty"] is None
+
+
+@needs_excel
+def test_abc_orders_bring_position_to_S(recs_p1):
+    for i in recs_p1["items"]:
+        if i["action"] == "order" and i["class"] in ("A", "B", "C"):
+            assert i["position"] <= i["s"]
+            assert i["position"] + i["suggested_qty"] == pytest.approx(i["S"])
+
+
+@needs_excel
+def test_cutoff_day_plans_get_covered(data, recs_p1):
+    """Los planes conocidos el día de corte entran en la recomendación D/E."""
+    mats = set(data.plans.loc[data.plans["fecha_planificacion"] == config.DATA_CUTOFF, "id_material"])
+    by_mat = {i["material_id"]: i for i in recs_p1["items"]}
+    assert any(by_mat[m]["action"] == "order" for m in mats)

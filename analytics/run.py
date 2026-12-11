@@ -24,6 +24,7 @@ import opportunities  # noqa: E402
 import p1  # noqa: E402
 import p2  # noqa: E402
 import policies  # noqa: E402
+import recommend  # noqa: E402
 from export import Writer  # noqa: E402
 from load import Data, load  # noqa: E402
 from simulate import month_end, months_between, simulate  # noqa: E402
@@ -57,7 +58,7 @@ MODULES = [
     {"id": "p2_lightgbm", "name": "P2 — LightGBM y re-planificación mensual", "status": "available"},
     {"id": "opportunities", "name": "Centro de oportunidades", "status": "available"},
     {"id": "whatif", "name": "Escenarios hipotéticos", "status": "in_progress"},
-    {"id": "recommendations", "name": "Compras sugeridas al 01/12/2026", "status": "in_progress"},
+    {"id": "recommendations", "name": "Compras sugeridas al 01/12/2026", "status": "available"},
     {"id": "deepar", "name": "DeepAR — pronóstico probabilístico", "status": "optional"},
     {"id": "survival", "name": "Modelos de supervivencia (Weibull, Cox, RSF)", "status": "pending_data",
      "missing_inputs": ["historial de fallas", "fechas de instalación", "horas de operación",
@@ -278,7 +279,8 @@ def main(argv=None) -> int:
     quantiles = quantile_rolling(p2_model, test_start, test_end)
 
     # ---------- Oportunidades (estado al cierre de los datos) ----------
-    opps = opportunities.build(data, opportunities.current_state(data, sl_ab))
+    state = opportunities.current_state(data, sl_ab)
+    opps = opportunities.build(data, state)
     summary_keys = ("id", "type", "material_id", "material_description", "class", "impact_cop", "risk",
                     "risk_probability", "requires_technical_approval", "fill_rate_before", "fill_rate_after",
                     "recommended_action")
@@ -311,6 +313,13 @@ def main(argv=None) -> int:
 
     for o in opps:
         w.write(f"opportunities/{o['id']}.json", o, "OpportunityDetail")
+
+    # ---------- Recomendaciones al 01/12/2026 (todos los datos hasta nov 2026) ----------
+    as_of_month = data.monthly["month"].max()
+    p2_now = p2.P2Model.build(data, as_of_month)
+    _, p2_now_params = p2.schedule(p2_now, p2_now.abc, [as_of_month], sl_p2)
+    for sid, params in (("P1", state.params), ("P2", p2_now_params)):
+        w.write(f"recommendations/{sid}.json", recommend.build(data, sid, state, params), "RecommendationsFile")
     w.write("opportunities/index.json", opp_summaries, "OpportunitySummary", array=True)
 
     write_frontier(w, data, fit, p2_model, records, sl_ab, sl_p2)
@@ -385,6 +394,8 @@ def main(argv=None) -> int:
                 "D/E: P2 igual a P1; las órdenes ya se emiten al conocer el plan y las cancelaciones llegan 3 días antes",
                 "Excedente ABC medido contra S de P1; D/E contra planes abiertos conocidos al cierre",
                 "Oportunidades: estado real al cierre de nov 2026 con P1 reajustado con todos los datos hasta esa fecha",
+                "Recomendaciones al 01/12/2026: P1 y P2 reajustados con todos los datos hasta nov 2026; D/E cubren "
+                "los planes abiertos, incluidos los conocidos el día de corte",
                 f"Riesgo de ruptura A/B: probabilidad > {opportunities.STOCKOUT_RISK_THRESHOLD_AB:.0%} de que la demanda "
                 "en el lead time supere la posición; el impacto no incluye costo de parada (no hay datos)",
             ],
