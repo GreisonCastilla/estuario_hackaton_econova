@@ -86,7 +86,10 @@ git clone https://github.com/GreisonCastilla/estuario_hackaton_econova.git
 cd estuario_hackaton_econova
 ```
 
-El Excel del reto **no está en el repositorio**. Cópialo en la raíz como `Hackathon_Datos_Reto_de_Bodegas.xlsx`.
+El Excel del reto **no está en el repositorio**. Hay dos formas de obtener `results/`, la carpeta que sirve el backend:
+
+- **Con el Excel**: cópialo en la raíz como `Hackathon_Datos_Reto_de_Bodegas.xlsx` y ejecuta el pipeline (paso 1).
+- **Sin el Excel ni Python**: descarga una corrida ya publicada (paso 1b). Es lo indicado para el equipo de frontend.
 
 ### 1. Ejecutar el pipeline de análisis
 
@@ -97,7 +100,21 @@ pip install -r analytics/requirements.txt
 python analytics/run.py --excel Hackathon_Datos_Reto_de_Bodegas.xlsx --out results/
 ```
 
-Tarda alrededor de 75 segundos. Genera `results/` (un JSON por endpoint, validado contra `docs/api/openapi.yaml`) con KPIs, series mensuales por escenario, oportunidades, recomendaciones, what-if, métricas de validación y el manifiesto (fecha, versión, hash del Excel, períodos, parámetros, supuestos). Falla si el motor no reproduce la realidad dentro de la tolerancia.
+Tarda unos 2 minutos. Genera `results/` (un JSON por endpoint, validado contra `docs/api/openapi.yaml`) con KPIs, series mensuales por escenario, oportunidades, recomendaciones, what-if, métricas de validación y el manifiesto (fecha, versión, hash del Excel, períodos, parámetros, supuestos). Falla si el motor no reproduce la realidad dentro de la tolerancia.
+
+### 1b. Alternativa: usar una corrida publicada
+
+Cada corrida publicada es una [release del repositorio](https://github.com/GreisonCastilla/estuario_hackaton_econova/releases)
+llamada `results-<run_id>`, con un zip de `results/`. Sus notas indican el commit del código y el SHA-256 del Excel de
+origen, así que cada cifra sigue siendo trazable.
+
+```bash
+gh release download --repo GreisonCastilla/estuario_hackaton_econova --pattern "results-*.zip"   # la más reciente
+mkdir results && unzip results-*.zip -d results
+```
+
+También se puede bajar el zip desde la página de releases. Una corrida publicada corresponde a un commit concreto: si el
+código o los datos cambian después, queda desactualizada hasta que se publique otra (ver *Publicar una corrida*).
 
 ### 2. Levantar el backend
 
@@ -130,6 +147,26 @@ cargo fmt --all -- --check
 cargo clippy --all-targets -- -D warnings
 cargo test
 ```
+
+### Publicar una corrida
+
+Después de un cambio que mueva cifras (modelos, KPIs, datos), quien tenga el Excel publica una corrida nueva. El orden
+importa: el pipeline se ejecuta **después** de subir el código, para que el `run_id` lleve el commit correcto.
+
+```bash
+git push                                                         # 1. el código ya está en main
+python analytics/run.py --excel Hackathon_Datos_Reto_de_Bodegas.xlsx --out results   # 2. corrida
+python analytics/guion.py                                        # 3. guion con las cifras nuevas
+git add docs/guion_demo.md && git commit -m "Guion regenerado" && git push
+RUN=$(python -c "import json;print(json.load(open('results/meta.json',encoding='utf-8'))['manifest']['run_id'])")
+python -c "import shutil,sys;shutil.make_archive('dist/results-'+sys.argv[1],'zip','results')" "$RUN"   # 4. zip
+gh release create "results-$RUN" "dist/results-$RUN.zip" --target main \
+   --title "Resultados del pipeline — corrida $RUN" --notes "<run_id, commit, SHA-256 del Excel y del zip, uso>"   # 5.
+```
+
+> **El repositorio es público**: una release deja a disposición de cualquiera los datos derivados del Excel del reto
+> (stock, demanda, costos y órdenes por material). Los datos son sintéticos y se decidió publicarlos; si el reto
+> restringe su difusión, compartir el zip por un canal privado en lugar de publicarlo.
 
 ---
 

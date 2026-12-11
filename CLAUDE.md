@@ -287,6 +287,26 @@ El guion completo con las cifras reales está en `docs/guion_demo.md`, generado 
 
 ---
 
+## RESULTADOS PUBLICADOS (RELEASES)
+
+El frontend y quien no tenga el Excel trabajan con corridas publicadas como releases de GitHub: tag `results-<run_id>`,
+asset `results-<run_id>.zip` (el contenido de `results/`). Detalle de uso y comandos en `README.md` → *1b* y
+*Publicar una corrida*.
+
+Reglas:
+- **Tras cualquier cambio que mueva cifras** (modelos, políticas, KPIs, oportunidades, recomendaciones, datos) la última
+  release queda desactualizada. Al terminar ese cambio: avisar al usuario y ofrecer publicar una corrida nueva.
+- **Orden obligatorio**: subir el código → correr el pipeline (el `run_id` lleva el commit) → regenerar
+  `docs/guion_demo.md` con `analytics/guion.py` y subirlo → zip de `results/` en `dist/` → `gh release create`.
+- Las notas de la release llevan: `run_id`, commit del código, SHA-256 del Excel (`meta.json`) y del zip, uso y la
+  advertencia de datos sintéticos y etiquetas de cifras.
+- **El repositorio es público**: publicar una release difunde datos derivados del Excel. Hacerlo solo con confirmación
+  del usuario en ese momento; nunca publicar el Excel ni `results/` dentro del árbol de git (`.gitignore` los excluye
+  junto con `dist/`).
+- `gh` debe tener sesión (`gh auth status`); si no la tiene, pedir al usuario `! gh auth login`.
+
+---
+
 ## REGLAS DE DESARROLLO
 
 - La regla n.º 1 está por encima de todo, incluida la vistosidad de la demo.
