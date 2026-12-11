@@ -47,8 +47,9 @@ SCENARIOS = {
            "description": "Pronóstico por patrón de demanda (benchmarks, Croston/SBA/TSB), demanda en el lead time "
                           "por bootstrap y política (s,S); D/E compran por plan descontando stock no comprometido"},
     "P2": {"name": "Optimización predictiva", "label": "SIMULACIÓN",
-           "description": "P1 + LightGBM global con variables del catálogo como candidato por patrón de demanda "
-                          "y re-planificación mensual de (s,S) con los datos hasta cada cierre"},
+           "description": "P1 + LightGBM global con variables del catálogo (sesgo corregido) como candidato por "
+                          "patrón de demanda; punto de pedido con LightGBM cuantílico de la demanda durante el lead "
+                          "time; re-planificación mensual de (s,S) con los datos hasta cada cierre"},
 }
 
 MODULES = [
@@ -395,6 +396,10 @@ def main(argv=None) -> int:
                     "service_level_tuning": tuning_p2,
                     "model_by_pattern": p2_model.model_by_pattern,
                     "replanning": "Mensual: pronóstico y (s,S) recalculados al cierre de cada mes con datos hasta ese mes",
+                    "bias_factor": p2_model.bias_factor,
+                    "bias_rule": "Σ costo·demanda / Σ costo·pronóstico de LightGBM en los 12 meses previos al corte",
+                    "reorder_point": "Cuantil (nivel de servicio) de LightGBM cuantílico sobre la demanda acumulada de "
+                                     "los k meses de protección (k según el lead time P50); respaldo: bootstrap",
                     "lightgbm": {"objective": "tweedie", "num_boost_round": ml.NUM_BOOST_ROUND,
                                  **{k: v for k, v in ml.PARAMS.items() if k != "verbose"}},
                 },

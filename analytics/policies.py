@@ -163,6 +163,17 @@ def lead_demand_draws(y: np.ndarray, d_hat: float, lead_days: np.ndarray, rng: n
     return (draws * mask).sum(axis=1)
 
 
+def reorder_levels(lead_quantile: float, d_hat: float, klass: str) -> tuple[float, float]:
+    """s = cuantil − 1 (se pide cuando la posición cae a s o menos); S = s + cobertura de pedido.
+    A/B mantienen S >= CRITICAL_MIN_S_UPPER."""
+    s = max(0.0, float(np.ceil(lead_quantile - 1e-9)) - 1)
+    order_qty = max(1.0, float(np.ceil(d_hat * config.ORDER_COVERAGE_MONTHS))) if d_hat > 0 else 0.0
+    S = s + order_qty
+    if klass in ("A", "B") and S < config.CRITICAL_MIN_S_UPPER:
+        S = float(config.CRITICAL_MIN_S_UPPER)
+    return s, S
+
+
 def p1_parameters(data: Data, materials: list[str], forecasts: dict[str, float],
                   model_used: dict[str, str], lead_stats: pd.DataFrame, cutoff_month: str,
                   service_level: dict[str, float] | None = None) -> pd.DataFrame:
@@ -197,13 +208,9 @@ def p1_parameters(data: Data, materials: list[str], forecasts: dict[str, float],
         lt_real = lead_time_sample(orders, lead_stats, mat)
         lead_demand = lead_demand_draws(y, d_hat, lt_real, np.random.default_rng([config.SEED, idx]))
         q = float(np.ceil(np.quantile(lead_demand, sl) - 1e-9))
-        s = max(0.0, q - 1)
-        order_qty = max(1.0, float(np.ceil(d_hat * config.ORDER_COVERAGE_MONTHS))) if d_hat > 0 else 0.0
-        S = s + order_qty
-        if c in ("A", "B") and S < config.CRITICAL_MIN_S_UPPER:
-            S = float(config.CRITICAL_MIN_S_UPPER)
+        s, S = reorder_levels(q, d_hat, c)
         rows.append({**base, "s": s, "S": S, "safety_stock": max(0.0, q - float(lead_demand.mean())),
-                     "lead_demand_mean": float(lead_demand.mean()), "status": "ok"})
+                     "lead_demand_mean": float(lead_demand.mean()), "status": "ok", "method": "bootstrap"})
     return pd.DataFrame(rows).set_index("material_id")
 
 

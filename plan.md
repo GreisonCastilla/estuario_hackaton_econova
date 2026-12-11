@@ -151,7 +151,11 @@ Parte de P1 y solo usa variables que existen en el Excel:
   catálogo (clase, familia, tipo de equipo, cantidad instalada, criticidad, plazo nominal). Entra como candidato
   en la selección por patrón; en los datos gana en los patrones intermitente y por defecto.
 - Re-planificación mensual: al cierre de cada mes se re-pronostica y se recalculan (s, S) con los datos hasta ese mes.
-- Cuantiles 10/50/90 de LightGBM para las bandas del pronóstico y la pinball loss.
+- Corrección de sesgo: los pronósticos de LightGBM se multiplican por Σ costo·demanda / Σ costo·pronóstico medido en los
+  12 meses previos al corte (sin datos de prueba).
+- Punto de pedido: LightGBM cuantílico entrenado sobre la demanda acumulada de los k meses de protección (k según el
+  lead time P50 del material); s = cuantil al nivel de servicio − 1. Donde no hay cuantil, queda el bootstrap de P1.
+- Cuantiles 10/50/90 mensuales de LightGBM para las bandas del pronóstico y la pinball loss.
 - Nivel de servicio A/B con la misma regla de P1 en la validación interna.
 - D/E igual que P1: en los datos las órdenes ya se emiten el día en que se conoce el plan, la ejecución coincide
   con la fecha programada y las cancelaciones llegan 3 días antes, así que diferir compras no libera capital.

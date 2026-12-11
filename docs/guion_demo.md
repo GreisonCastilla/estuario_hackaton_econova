@@ -1,6 +1,6 @@
 # Guion de la demo — RDOP
 
-> Cifras generadas automáticamente de la corrida `20261211-212903-6e8e720` (código `6e8e720`, Excel `df0a6da9603b…`). No editar a mano: regenerar con `python analytics/guion.py`.
+> Cifras generadas automáticamente de la corrida `20261211-215541-07dbebf` (código `07dbebf`, Excel `df0a6da9603b…`). No editar a mano: regenerar con `python analytics/guion.py`.
 >
 > Período de prueba: dic 2025 → nov 2026, nunca visto por los modelos. Montos en COP. Datos 100 % sintéticos del reto (hoja Guia).
 
@@ -11,8 +11,8 @@
 | 1. ¿Cuánto capital está inmovilizado? | 4.440 M COP en promedio; 4.715 M COP al cierre de nov 2026 | Calculado de datos reales |
 | 2. ¿Cuánto es excedente? | 2.122 M COP al cierre (45 % del stock) | Calculado (vs. nivel objetivo de P1 y planes abiertos) |
 | 3. ¿Cuánto libera P1? | Nada en promedio (usa 21 M COP más: reasigna hacia críticos); 930 M COP al cierre | Simulación |
-| 4. ¿Cuánto más P2? | 375 M COP en promedio (8,5 %); 1.360 M COP al cierre | Simulación |
-| 5. ¿Protege los críticos? | Fill rate A/B 88,9 % → P1 93,4 % · P2 91,6 %; rupturas A/B 11 → 6 · 8 | Simulación |
+| 4. ¿Cuánto más P2? | 315 M COP en promedio (7,2 %); 1.437 M COP al cierre | Simulación |
+| 5. ¿Protege los críticos? | Fill rate A/B 88,9 % → P1 93,4 % · P2 92,0 %; rupturas A/B 11 → 6 · 7 | Simulación |
 
 ## Paso 1 — «Así está hoy» (Dashboard ejecutivo) · 1 min
 
@@ -31,19 +31,19 @@
 
 | Todos los materiales | P0 observado | P0 simulado | P1 estadística | P2 predictiva |
 |---|---|---|---|---|
-| Capital promedio | 4.440 M COP | 4.412 M COP | 4.433 M COP | 4.037 M COP |
-| Capital al cierre | 4.715 M COP | 4.591 M COP | 3.662 M COP | 3.231 M COP |
-| Capital liberado (prom.) | — | — | -21 M COP | 375 M COP |
-| Capital liberado (cierre) | — | — | 930 M COP | 1.360 M COP |
-| Excedente al cierre | 2.122 M COP | 2.124 M COP | 649 M COP | 736 M COP |
-| Fill rate valorizado | 95,6 % | 97,3 % | 98,4 % | 98,0 % |
-| Fill rate A/B | 89,7 % | 88,9 % | 93,4 % | 91,6 % |
-| Rupturas A/B (material-mes) | 11 | 11 | 6 | 8 |
+| Capital promedio | 4.440 M COP | 4.412 M COP | 4.433 M COP | 4.097 M COP |
+| Capital al cierre | 4.715 M COP | 4.591 M COP | 3.662 M COP | 3.154 M COP |
+| Capital liberado (prom.) | — | — | -21 M COP | 315 M COP |
+| Capital liberado (cierre) | — | — | 930 M COP | 1.437 M COP |
+| Excedente al cierre | 2.122 M COP | 2.124 M COP | 649 M COP | 732 M COP |
+| Fill rate valorizado | 95,6 % | 97,3 % | 98,4 % | 98,1 % |
+| Fill rate A/B | 89,7 % | 88,9 % | 93,4 % | 92,0 % |
+| Rupturas A/B (material-mes) | 11 | 11 | 6 | 7 |
 
-- **Decir sobre P2**: «Con LightGBM y re-planificación mensual liberamos **375 M COP** en promedio y **1.360 M COP** al cierre del año, **y** el fill rate de críticos sube de 88,9 % a 91,6 %.»
+- **Decir sobre P2**: «Con LightGBM y re-planificación mensual liberamos **315 M COP** en promedio y **1.437 M COP** al cierre del año, **y** el fill rate de críticos sube de 88,9 % a 92,0 %.»
 - **Decir sobre P1 (honestidad)**: «P1 no libera capital en promedio (21 M COP más): saca capital de los materiales de parada y lo pone en los críticos, que hoy están desprotegidos. Su fill rate A/B llega a 93,4 %. Al cierre del año ya tiene 930 M COP menos que P0.»
-- **Críticos A/B**: capital 1.178 M COP (P0) → 1.757 M COP (P1) → 1.360 M COP (P2). Invertir algo más en críticos es la decisión correcta: hoy tienen el peor servicio.
-- **Mostrar la frontera** (`/api/policies/frontier`): «El nivel de servicio no lo elegimos mirando la prueba: una regla en la validación interna eligió 99 % para P1 y 90 % para P2. Si el negocio acepta menos protección, P1 con 80 % liberaría 471 M COP (fill rate valorizado 97,9 %). No lo elegimos porque en la validación interna ese nivel empeoraba el servicio de los críticos. Es una decisión de negocio, y la mostramos.»
+- **Críticos A/B**: capital 1.178 M COP (P0) → 1.757 M COP (P1) → 1.421 M COP (P2). Invertir algo más en críticos es la decisión correcta: hoy tienen el peor servicio.
+- **Mostrar la frontera** (`/api/policies/frontier`): «El nivel de servicio no lo elegimos mirando la prueba: una regla en la validación interna eligió 99 % para P1 y 97 % para P2. Si el negocio acepta menos protección, P1 con 80 % liberaría 471 M COP (fill rate valorizado 97,9 %). No lo elegimos porque en la validación interna ese nivel empeoraba el servicio de los críticos. Es una decisión de negocio, y la mostramos.»
 
 ## Paso 4 — «Dónde está el dinero» (Centro de oportunidades) · 2 min
 
@@ -71,33 +71,33 @@
 
 ## Paso 6 — What-if HIPOTÉTICO (en vivo) · 1 min
 
-- **Mostrar**: `/api/whatif` con **MAT-035** (Conjunto de reparación de válvula, clase B), elegido por ser el material A/B donde más difieren las políticas con 60 días de retraso.
+- **Mostrar**: `/api/whatif` con **MAT-003** (Sello mecánico, clase A), elegido por ser el material A/B donde más difieren las políticas con 60 días de retraso.
 - **Banda visible**: «ESCENARIO HIPOTÉTICO».
 
 | Supuesto | P0 | P1 | P2 |
 |---|---|---|---|
-| Sin choque | FR 57 % · faltan 3 | FR 86 % · faltan 1 | FR 71 % · faltan 2 |
-| Proveedor se retrasa 60 días | FR 29 % · faltan 5 | FR 71 % · faltan 2 | FR 71 % · faltan 2 |
-| Retraso 90 días y demanda ×2 | FR 14 % · faltan 12 | FR 57 % · faltan 6 | FR 36 % · faltan 9 |
+| Sin choque | FR 86 % · faltan 1 | FR 100 % · faltan 0 | FR 100 % · faltan 0 |
+| Proveedor se retrasa 60 días | FR 57 % · faltan 3 | FR 86 % · faltan 1 | FR 86 % · faltan 1 |
+| Retraso 90 días y demanda ×2 | FR 43 % · faltan 8 | FR 57 % · faltan 6 | FR 57 % · faltan 6 |
 
 - **Decir**: «Ante un retraso del proveedor, la política actual se queda sin repuesto; las nuevas resisten mejor porque dimensionan el stock con la variabilidad real del lead time.»
 
 ## Paso 7 — «Qué hacer el lunes» (Recomendaciones al 01/12/2026) · 1 min
 
-- **Decir**: «Con todos los datos hasta noviembre, P2 recomienda: pedir 20 materiales (1.453 M COP), revisar 20 órdenes abiertas (1.220 M COP) y reducir 33 (2.254 M COP).»
-- Pedidos urgentes de críticos: MAT-002 (2 uds.), MAT-010 (2 uds.), MAT-013 (2 uds.), MAT-035 (2 uds.).
-- 31 recomendaciones tocan materiales críticos y quedan marcadas para aprobación técnica. 10 materiales nuevos sin historia: «Datos insuficientes», con la regla del catálogo como referencia.
+- **Decir**: «Con todos los datos hasta noviembre, P2 recomienda: pedir 31 materiales (1.708 M COP), revisar 14 órdenes abiertas (1.029 M COP) y reducir 28 (1.956 M COP).»
+- Pedidos urgentes de críticos: MAT-002 (2 uds.), MAT-005 (2 uds.), MAT-006 (2 uds.), MAT-009 (1 uds.), MAT-010 (2 uds.).
+- 17 recomendaciones tocan materiales críticos y quedan marcadas para aprobación técnica. 10 materiales nuevos sin historia: «Datos insuficientes», con la regla del catálogo como referencia.
 
 ## Cierre · 30 s
 
-- «Respondimos las 5 preguntas con datos reales y validación temporal: 375 M COP liberados en promedio, 1.360 M COP al cierre, y los críticos mejor protegidos.»
+- «Respondimos las 5 preguntas con datos reales y validación temporal: 315 M COP liberados en promedio, 1.437 M COP al cierre, y los críticos mejor protegidos.»
 - «Lo que no está en los datos no lo inventamos: Modelos de supervivencia (Weibull, Cox, RSF); ProBSP — compra por condición; Health score y heatmap de fallas; Lucro cesante. Con historial de fallas y sensores se activan los modelos de supervivencia y ProBSP.»
 - «Siguiente paso: conectar ERP/SAP y escalar a Barrancabermeja.»
 
 ## Preguntas difíciles (respuestas preparadas)
 
 - **¿Por qué P1 no libera capital?** Porque la regla de validación exigió no empeorar el servicio de críticos, y eso pidió 99 % de nivel de servicio. Reasigna: menos en materiales de parada, más en críticos. La frontera muestra el ahorro si se acepta menos protección.
-- **¿Qué tan robusto es el ahorro?** Con lead times ±20 % el capital liberado por P2 va de 384 M COP a 388 M COP. El supuesto que más pesa es la demanda: con +20 % el fill rate A/B cae a 86,3 %.
+- **¿Qué tan robusto es el ahorro?** Con lead times ±20 % el capital liberado por P2 va de 319 M COP a 321 M COP. El supuesto que más pesa es la demanda: con +20 % el fill rate A/B cae a 88,6 %.
 - **¿Los datos son reales?** Son los del reto, 100 % sintéticos según su hoja Guia. No agregamos ninguno: lo que falta aparece como «No disponible».
 - **¿Usaron información del futuro?** No: hay pruebas automáticas que multiplican la demanda futura y verifican que los parámetros no cambian. La hoja Parametros (calculada con datos hasta nov 2026) no se usa en el backtest.
 - **¿Y el lucro cesante?** El Excel no trae costo de parada; por eso no lo sumamos. El riesgo de ruptura de críticos se reporta como faltante esperado en COP (42 M COP), sin costo de parada.

@@ -39,6 +39,8 @@ class P2Model:
     selection_cutoff: str
     model_by_pattern: dict[str, str] = field(default_factory=dict)
     selection_forecasts: pd.DataFrame | None = None
+    # Corrección del sesgo de LightGBM: Σ costo·y / Σ costo·ŷ en la ventana de selección (antes del corte)
+    bias_factor: float = 1.0
 
     @classmethod
     def build(cls, data: Data, selection_cutoff: str) -> "P2Model":
@@ -56,8 +58,14 @@ class P2Model:
         cols = [c for c in self.demand.columns if c <= self.selection_cutoff]
         pattern_sel = {m: kpis.demand_profile(self.demand.loc[m, [c for c in cols if c < start]])["pattern"]
                        for m in self.abc}
-        fc = pd.concat([models.rolling_forecasts(self.demand[cols], start, self.selection_cutoff),
-                        self.lgbm.rolling(start, self.selection_cutoff)], ignore_index=True)
+        lgbm_fc = self.lgbm.rolling(start, self.selection_cutoff)
+        ok = lgbm_fc.dropna(subset=["forecast", "actual"])
+        w = ok["material_id"].map(cost)
+        pred_value = float((w * ok["forecast"]).sum())
+        self.bias_factor = float((w * ok["actual"]).sum()) / pred_value if pred_value > 0 else 1.0
+        lgbm_fc["forecast"] = lgbm_fc["forecast"] * self.bias_factor
+        fc = pd.concat([models.rolling_forecasts(self.demand[cols], start, self.selection_cutoff), lgbm_fc],
+                       ignore_index=True)
         self.selection_forecasts = fc
         self.model_by_pattern = models.select_by_pattern(fc, pattern_sel, cost)
 
@@ -73,7 +81,7 @@ class P2Model:
             if name == "lightgbm":
                 if lgbm_pred is None:
                     lgbm_pred = self.lgbm.predict(origin)
-                value = lgbm_pred.get(m, np.nan)
+                value = lgbm_pred.get(m, np.nan) * self.bias_factor
             else:
                 value = models.MODELS[name](hist.to_numpy(dtype=float))
             out[m], used[m] = float(value), name
@@ -87,17 +95,38 @@ def schedule(model: P2Model, materials: list[str], review_months: list[str], sl_
     Devuelve el calendario y los parámetros del último mes (para mostrar en la ficha).
     """
     sl = {"A": sl_ab, "B": sl_ab, "C": config.P1_SERVICE_LEVEL["C"]}
+    klass = policies.material_classes(model.data)
     sched: dict[str, dict] = {m: {} for m in materials}
     last = None
     for month in review_months:
         fc, used, _ = model.forecasts_at(month)
         lead = policies.empirical_lead_times(model.data, month_end(month))
-        params = policies.p1_parameters(model.data, materials, fc, used, lead, month, sl)
+        params = policies.p1_parameters(model.data, materials, fc, used, lead, month, sl)  # respaldo: bootstrap
+        params = quantile_levels(model, params, materials, month, lead, sl, klass)
         for mat, row in params.iterrows():
             if row["status"] == "ok":
                 sched[mat][month] = (float(row["s"]), float(row["S"]))
         last = params
     return sched, last
+
+
+def quantile_levels(model: P2Model, params: pd.DataFrame, materials: list[str], month: str,
+                    lead: pd.DataFrame, sl: dict[str, float], klass: dict[str, str]) -> pd.DataFrame:
+    """Reemplaza s y S con el cuantil de LightGBM de la demanda durante el lead time (k meses según el P50 del
+    lead time del material), entrenado con datos hasta `month`. Donde no hay cuantil, queda el bootstrap."""
+    params = params.copy()
+    k = {m: int(policies._protection_months(np.array([lead.loc[m, "lt_p50"]], dtype=float))[0])
+         for m in materials if m in params.index and params.loc[m, "status"] == "ok" and pd.notna(lead.loc[m, "lt_p50"])}
+    for level in sorted(set(sl[klass[m]] for m in k)):
+        group = {m: kk for m, kk in k.items() if sl[klass[m]] == level}
+        q = model.lgbm.lead_quantile(month, level, group)
+        for m, qv in q.items():
+            d_hat = float(params.loc[m, "forecast_monthly"])
+            s, S = policies.reorder_levels(float(qv), d_hat, klass[m])
+            params.loc[m, ["s", "S"]] = [s, S]
+            params.loc[m, "safety_stock"] = max(0.0, float(qv) - group[m] * d_hat)
+            params.loc[m, "method"] = "lgbm_quantile"
+    return params
 
 
 def p2_policies(data: Data, materials: list[str], sched: dict[str, dict]) -> dict[str, Policy]:

@@ -141,6 +141,21 @@ class LightGBMForecaster:
             self._cache[key] = pd.Series(pred, index=X.index, dtype=float)
         return self._cache[key]
 
+    def lead_quantile(self, origin: str, alpha: float, k_by_mat: dict[str, int]) -> pd.Series:
+        """Cuantil `alpha` de la demanda durante los próximos k meses (k por material), con datos hasta `origin`."""
+        key = ("lead", origin, alpha, tuple(sorted(k_by_mat.items())))
+        if key not in self._cache:
+            X, y = lead_training_set(self.demand, self.attrs, origin, k_by_mat)
+            params = dict(PARAMS, objective="quantile", alpha=alpha)
+            with warnings.catch_warnings():
+                warnings.simplefilter("ignore")
+                dataset = lgb.Dataset(X, label=y, categorical_feature=CATEGORICAL, free_raw_data=False)
+                model = lgb.train(params, dataset, num_boost_round=NUM_BOOST_ROUND)
+            Xn = _lead_next(self.demand, self.attrs, origin, k_by_mat)
+            pred = np.maximum(0.0, model.predict(Xn)) if len(Xn) else np.array([])
+            self._cache[key] = pd.Series(pred, index=Xn.index, dtype=float)
+        return self._cache[key]
+
     def rolling(self, start: str, end: str) -> pd.DataFrame:
         """Pronóstico a un mes con origen móvil (mismo formato que models.rolling_forecasts)."""
         rows = []
@@ -160,3 +175,39 @@ class LightGBMForecaster:
         rows = [{"feature": f, "importance": float(g) / total, "description": FEATURE_DESCRIPTIONS.get(f, f)}
                 for f, g in zip(model.feature_name(), gain)]
         return sorted(rows, key=lambda r: -r["importance"])
+
+
+# ---------- Demanda durante el lead time (cuantílico) ----------
+
+LEAD_FEATURES = FEATURES + ["protection_months"]
+
+
+def lead_training_set(demand: pd.DataFrame, attrs: pd.DataFrame, origin: str,
+                      k_by_mat: dict[str, int]) -> tuple[pd.DataFrame, np.ndarray]:
+    """Filas (material, mes t) con objetivo = demanda de t … t+k−1, todo observado hasta `origin`."""
+    months = list(demand.columns)
+    last = months.index(origin) if origin in months else len([m for m in months if m <= origin]) - 1
+    rows, mats, ks, ys = [], [], [], []
+    for mat, series in demand.iterrows():
+        k = k_by_mat.get(mat)
+        if not k:
+            continue
+        y = series.to_numpy(dtype=float)
+        for t in range(MIN_HISTORY, last - k + 2):
+            hist, target = y[:t], y[t:t + k]
+            if np.isnan(hist).any() or np.isnan(target).any():
+                continue
+            rows.append(_dynamic(hist, months[t]))
+            mats.append(mat)
+            ks.append(float(k))
+            ys.append(float(target.sum()))
+    X = _frame(rows, mats, attrs)
+    X["protection_months"] = ks
+    return X[LEAD_FEATURES], np.array(ys)
+
+
+def _lead_next(demand: pd.DataFrame, attrs: pd.DataFrame, origin: str, k_by_mat: dict[str, int]) -> pd.DataFrame:
+    X = next_month_features(demand, attrs, origin)
+    X = X[X.index.isin(list(k_by_mat))]
+    X["protection_months"] = [float(k_by_mat[m]) for m in X.index]
+    return X[LEAD_FEATURES]
