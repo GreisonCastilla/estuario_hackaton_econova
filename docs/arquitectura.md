@@ -106,6 +106,7 @@ si se pide una fuera de la grilla, responde `400` con los valores permitidos.
 ### 2.7 Ejecución
 ```bash
 python analytics/run.py --excel Hackathon_Datos_Reto_de_Bodegas.xlsx --out results/
+pytest analytics/tests          # motor exacto en modo replay, anti-fuga, esquemas
 ```
 Falla con código ≠ 0 si: falta una hoja o columna, una llave no cruza, la validación del motor supera la
 tolerancia (advertencia, no error, con `--allow-engine-gap`) o un archivo no cumple el esquema.
@@ -119,8 +120,8 @@ Así, el esquema de `openapi.yaml` es la única fuente de verdad para los dos la
 
 ```
 results/
-├── manifest.json                 → /api/meta (parte manifest)
-├── audit.json                    → /api/data/audit
+├── meta.json                     → /api/meta (manifiesto, escenarios, etiquetas, módulos)
+├── data/audit.json               → /api/data/audit
 ├── dashboard.json                → /api/dashboard
 ├── compare/{grupo}.json          → /api/policies/compare?class_group=
 ├── frontier/{grupo}.json         → /api/policies/frontier?class_group=
@@ -132,15 +133,15 @@ results/
 ├── materials/{id}/plans.json     → /api/materials/{id}/plans
 ├── opportunities/index.json      → /api/opportunities (Rust filtra, ordena y pagina)
 ├── opportunities/{id}.json       → /api/opportunities/{id}
-├── validation/forecast.json      → /api/validation/forecast
-├── validation/engine.json        → /api/validation/engine
+├── validation/forecast/{period}_{group_by}.json → /api/validation/forecast
+├── validation/engine/{grupo}.json → /api/validation/engine?class_group=
 ├── validation/features.json      → /api/validation/feature-importance
 ├── whatif/options.json           → /api/whatif/options
-├── whatif/{mat}_{delay}_{factor}.json → /api/whatif
-└── recommendations.json          → /api/recommendations
+├── whatif/{mat}_{delay}_{factor}.json → /api/whatif (factor con un decimal: MAT-001_30_1.5.json)
+└── recommendations/{P1|P2}.json  → /api/recommendations ({ as_of, scenario, items[] }; Rust filtra y pagina)
 ```
 
-`manifest.json` contiene: `run_id`, `generated_at`, `code_version` (git SHA), `excel_sha256`, períodos,
+`meta.json` se escribe al final de la corrida (si algo falla antes, no existe y la API responde 503). Su manifiesto contiene: `run_id`, `generated_at`, `code_version` (git SHA), `excel_sha256`, períodos,
 parámetros (niveles de servicio por clase, grilla what-if, tolerancia del motor), supuestos y limitaciones.
 
 ---
@@ -151,12 +152,14 @@ parámetros (niveles de servicio por clase, grilla what-if, tolerancia del motor
 
 ```
 backend/src/
-├── main.rs          ← arranque, lectura de RESULTS_PATH, router, CORS, tracing
-├── state.rs         ← AppState: carga results/ a memoria (serde_json::Value + índices)
-├── envelope.rs      ← { meta, data } y errores { error: { code, message, details } }
-├── query.rs         ← filtros, orden y paginación comunes
-└── routes/
-    ├── health.rs    meta.rs    audit.rs    dashboard.rs
+├── main.rs          ← arranque: RESULTS_PATH, PORT, tracing, apagado limpio
+├── lib.rs           ← lints que prohíben unwrap/expect/panic/indexación
+├── error.rs         ← AppError → { error: { code, message, details } }
+├── domain.rs        ← enums del contrato y tipos para filtrar/ordenar
+├── state.rs         ← AppState: carga results/ a memoria (serde_json::Value + índices tipados)
+├── query.rs         ← paginación, listas de clases, ids, opciones cerradas
+└── routes/          ← router, CORS, { meta, data }, un archivo por grupo
+    ├── health.rs    meta.rs    dashboard.rs
     ├── policies.rs  materials.rs  opportunities.rs
     ├── validation.rs  whatif.rs  recommendations.rs
 ```
@@ -164,7 +167,7 @@ backend/src/
 ### 4.2 Decisiones
 - **Sin base de datos.** `results/` se carga una vez al arrancar. Para ver una corrida nueva: reiniciar el backend.
 - **Passthrough.** Los JSON se sirven como `serde_json::Value`; solo los listados (`materials`, `opportunities`) se deserializan a structs para filtrar y ordenar.
-- **Arranque estricto.** Si falta `manifest.json`, `/health` responde `503` con `{"status":"no_results"}` y el resto de rutas `503 RESULTS_NOT_LOADED`. El front debe mostrarlo, no inventar datos.
+- **Arranque estricto.** Si falta `meta.json`, `/health` responde `503` con `{"status":"no_results"}` y el resto de rutas `503 RESULTS_NOT_LOADED`. El front debe mostrarlo, no inventar datos.
 - **CORS** abierto en desarrollo (`http://localhost:3000`, `http://localhost:5173`).
 - **Puerto** `0.0.0.0:8000`. Variable `RESULTS_PATH` (por defecto `./results`).
 - Rust `1.85+`. Crates: `axum`, `tokio`, `serde`, `serde_json`, `tower-http` (cors, trace), `tracing`.

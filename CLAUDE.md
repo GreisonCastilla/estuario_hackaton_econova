@@ -150,8 +150,46 @@ Frontend:     React + TypeScript + Recharts.
 Datos:        solo el Excel del reto; lo lee analytics/ (--excel). El backend solo ve results/.
 ```
 
-Notas Rust: `rust:1.85+` para edición 2024; si se usa SQLx, evitar macros `query!` (piden `DATABASE_URL` al compilar);
-fechas del Excel vienen como texto ISO.
+Reglas de código Rust: ver sección **REGLAS RUST (backend/)**.
+
+---
+
+## REGLAS RUST (backend/)
+
+Aplican a todo el código de `backend/`. No son sugerencias.
+
+### Manejo de errores
+- **Prohibido `.unwrap()` y `.expect()`** fuera de `#[cfg(test)]`. También `panic!`, `unreachable!` y `todo!` en código que se entrega.
+- Usar `Result<T, E>` y el operador `?`. Errores de dominio con `thiserror` (enum `AppError`), que implementa `IntoResponse`
+  y produce `{ "error": { "code", "message", "details" } }` según `openapi.yaml`. `anyhow` solo en `main` / arranque.
+- Indexar con `.get()` y manejar el `None`; nada de `v[i]` sobre datos externos.
+- Clippy lo hace cumplir: el crate declara `#![deny(clippy::unwrap_used, clippy::expect_used, clippy::panic, clippy::indexing_slicing)]`
+  (con `allow` dentro de `#[cfg(test)]`).
+
+### Estilo idiomático
+- Preferir préstamos (`&T`, `&str`, `&[T]`) a `.clone()`. Si hay que compartir estado, `Arc` y clonar el `Arc`, no los datos.
+- Nada de generics, traits propios ni lifetimes explícitos si una función concreta resuelve el problema.
+- Sin `unsafe`. Sin macros propias.
+- Tipos pequeños y explícitos: `enum` para valores cerrados (clases, escenarios, tipos de oportunidad), no `String`.
+- Comentarios de documentación (`///`) en todo ítem `pub`.
+
+### Dependencias
+- Versiones **fijadas** en `Cargo.toml` con la versión completa vigente (`x.y.z`, obtenida con `cargo add`), y `Cargo.lock` commiteado.
+- Antes de usar una API de un crate, revisar la versión fijada (docs.rs de esa versión o `cargo doc`). No escribir APIs de memoria.
+- Crates permitidos: `axum`, `tokio`, `serde`, `serde_json`, `tower-http`, `tracing`, `tracing-subscriber`, `thiserror`, `anyhow`.
+  Solo para tests (`[dev-dependencies]`): `tower` (util), `http-body-util`. Agregar otro requiere justificarlo.
+
+### Flujo de trabajo
+1. **Diseño antes de código**: primero tipos (`struct`/`enum`), firmas de funciones y tests `#[cfg(test)]`; se aprueba la interfaz; luego la implementación.
+2. **Verificación obligatoria tras cada cambio**, en `backend/`, antes de dar la tarea por terminada:
+   ```bash
+   cargo fmt --all
+   cargo check --all-targets
+   cargo clippy --all-targets -- -D warnings
+   cargo test
+   ```
+   Si alguno falla, la tarea no está terminada.
+3. Trabajar con el contexto acotado al módulo que se cambia (`backend/src/routes/...`).
 
 ---
 

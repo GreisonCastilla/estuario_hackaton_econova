@@ -266,14 +266,7 @@ paths:
                 allOf:
                   - $ref: '#/components/schemas/Envelope'
                   - properties:
-                      data:
-                        type: object
-                        required: [material_id, items]
-                        properties:
-                          material_id: { type: string }
-                          items:
-                            type: array
-                            items: { $ref: '#/components/schemas/PurchaseOrder' }
+                      data: { $ref: '#/components/schemas/MaterialOrdersData' }
         '404': { $ref: '#/components/responses/NotFound' }
         '503': { $ref: '#/components/responses/NotLoaded' }
 
@@ -293,14 +286,7 @@ paths:
                 allOf:
                   - $ref: '#/components/schemas/Envelope'
                   - properties:
-                      data:
-                        type: object
-                        required: [material_id, items]
-                        properties:
-                          material_id: { type: string }
-                          items:
-                            type: array
-                            items: { $ref: '#/components/schemas/Plan' }
+                      data: { $ref: '#/components/schemas/MaterialPlansData' }
         '404': { $ref: '#/components/responses/NotFound' }
         '503': { $ref: '#/components/responses/NotLoaded' }
 
@@ -728,7 +714,8 @@ components:
         name: { type: string, example: 'Modelos de supervivencia' }
         status:
           type: string
-          enum: [available, optional, pending_data]
+          description: '`in_progress` = se está construyendo; el front puede mostrarlo como "Próximamente"'
+          enum: [available, in_progress, optional, pending_data]
         missing_inputs:
           type: array
           items: { type: string }
@@ -1086,6 +1073,22 @@ components:
         lead_time_days: { type: [number, 'null'] }
         status: { type: string, enum: [Recibida, Abierta] }
         period: { type: string, enum: [train, test], description: 'Según fecha de emisión' }
+    MaterialOrdersData:
+      type: object
+      required: [material_id, items]
+      properties:
+        material_id: { type: string }
+        items:
+          type: array
+          items: { $ref: '#/components/schemas/PurchaseOrder' }
+    MaterialPlansData:
+      type: object
+      required: [material_id, items]
+      properties:
+        material_id: { type: string }
+        items:
+          type: array
+          items: { $ref: '#/components/schemas/Plan' }
     Plan:
       type: object
       required: [plan_id, material_id, plan_type, known_from, scheduled_on, planned_qty, status]
