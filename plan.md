@@ -146,6 +146,16 @@ Parte de P1 y solo usa variables que existen en el Excel:
 - Materiales D/E: demanda anticipada desde `Planes` conocidos a la fecha (`fecha_planificacion ≤ t`),
   ponderada por la tasa histórica de ejecución vs. cancelación, y descontando stock sobrante.
 
+**Implementación (analytics/p2.py, analytics/ml.py)**
+- LightGBM global (objetivo tweedie) con rezagos, medias móviles, intermitencia, mes del año y atributos del
+  catálogo (clase, familia, tipo de equipo, cantidad instalada, criticidad, plazo nominal). Entra como candidato
+  en la selección por patrón; en los datos gana en los patrones intermitente y por defecto.
+- Re-planificación mensual: al cierre de cada mes se re-pronostica y se recalculan (s, S) con los datos hasta ese mes.
+- Cuantiles 10/50/90 de LightGBM para las bandas del pronóstico y la pinball loss.
+- Nivel de servicio A/B con la misma regla de P1 en la validación interna.
+- D/E igual que P1: en los datos las órdenes ya se emiten el día en que se conoce el plan, la ejecución coincide
+  con la fecha programada y las cancelaciones llegan 3 días antes, así que diferir compras no libera capital.
+
 P2 **no** usa probabilidad de falla, MTBF ni degradación: esos datos no existen (§3.2).
 Si P2 no mejora a P1, se muestra así.
 

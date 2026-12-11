@@ -18,8 +18,10 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import audit  # noqa: E402
 import config  # noqa: E402
 import kpis  # noqa: E402
+import ml  # noqa: E402
 import models  # noqa: E402
 import p1  # noqa: E402
+import p2  # noqa: E402
 import policies  # noqa: E402
 from export import Writer  # noqa: E402
 from load import Data, load  # noqa: E402
@@ -41,6 +43,9 @@ SCENARIOS = {
     "P1": {"name": "Optimización estadística", "label": "SIMULACIÓN",
            "description": "Pronóstico por patrón de demanda (benchmarks, Croston/SBA/TSB), demanda en el lead time "
                           "por bootstrap y política (s,S); D/E compran por plan descontando stock no comprometido"},
+    "P2": {"name": "Optimización predictiva", "label": "SIMULACIÓN",
+           "description": "P1 + LightGBM global con variables del catálogo como candidato por patrón de demanda "
+                          "y re-planificación mensual de (s,S) con los datos hasta cada cierre"},
 }
 
 MODULES = [
@@ -48,7 +53,7 @@ MODULES = [
     {"id": "simulation_engine", "name": "Motor de simulación mensual", "status": "available"},
     {"id": "p0", "name": "Escenario P0 (observado y simulado)", "status": "available"},
     {"id": "p1_statistical", "name": "P1 — benchmarks y Croston/SBA/TSB", "status": "available"},
-    {"id": "p2_lightgbm", "name": "P2 — LightGBM y planes D/E", "status": "in_progress"},
+    {"id": "p2_lightgbm", "name": "P2 — LightGBM y re-planificación mensual", "status": "available"},
     {"id": "opportunities", "name": "Centro de oportunidades", "status": "in_progress"},
     {"id": "whatif", "name": "Escenarios hipotéticos", "status": "in_progress"},
     {"id": "recommendations", "name": "Compras sugeridas al 01/12/2026", "status": "in_progress"},
@@ -131,23 +136,62 @@ def group_kpis(records: dict, g: str, target_S: dict, pending: dict) -> dict:
     return out
 
 
-def write_frontier(w: Writer, data: Data, fit: p1.P1Fit, records: dict, sl_selected: float):
+def write_frontier(w: Writer, data: Data, fit: p1.P1Fit, p2_model: p2.P2Model, records: dict,
+                   sl_p1: float, sl_p2: float):
     start, end = config.TEST
-    sweep = {sl: p1.simulate_p1(data, fit, start, end, sl)[1] for sl in config.FRONTIER_SERVICE_LEVELS}
+    sweeps = {
+        "P1": ({sl: p1.simulate_p1(data, fit, start, end, sl)[1] for sl in config.FRONTIER_SERVICE_LEVELS}, sl_p1),
+        "P2": ({sl: p2.simulate_p2(p2_model, start, end, sl)[1] for sl in config.FRONTIER_SERVICE_LEVELS}, sl_p2),
+    }
     for g in config.CLASS_GROUPS:
-        points = []
-        for sl, rec in sweep.items():
-            r = by_group(rec, g)
-            points.append({"service_level_target": sl,
-                           "capital_avg": r.groupby("month")["closing_stock_value"].sum().mean(),
-                           "fill_rate": fr_value(r), "is_selected": sl == sl_selected})
+        curves = []
+        for sid, (sweep, selected) in sweeps.items():
+            points = []
+            for sl, rec in sweep.items():
+                r = by_group(rec, g)
+                points.append({"service_level_target": sl,
+                               "capital_avg": r.groupby("month")["closing_stock_value"].sum().mean(),
+                               "fill_rate": fr_value(r), "is_selected": sl == selected})
+            curves.append({"scenario": sid, "points": points})
         p0_points = [{"scenario": sid, "capital_avg": by_group(records[sid], g).groupby("month")["closing_stock_value"].sum().mean(),
                       "fill_rate": fr_value(by_group(records[sid], g))} for sid in ("P0_obs", "P0_sim")]
-        w.write(f"frontier/{g}.json", {"class_group": g, "curves": [{"scenario": "P1", "points": points}],
-                                       "p0_points": p0_points}, "FrontierData")
+        w.write(f"frontier/{g}.json", {"class_group": g, "curves": curves, "p0_points": p0_points}, "FrontierData")
 
 
-def write_forecast_validation(w: Writer, data: Data, fit: p1.P1Fit) -> pd.DataFrame:
+def p2_selected_rolling(p2_model: p2.P2Model, start: str, end: str) -> pd.DataFrame:
+    """Pronóstico a un mes del modelo que P2 usaría en cada origen (patrón recalculado mes a mes)."""
+    rows = []
+    for month in months_between(start, end):
+        fc, used, _ = p2_model.forecasts_at(str(pd.Period(month, freq="M") - 1))
+        for mat, value in fc.items():
+            rows.append((mat, month, "p2_selected", value, float(p2_model.demand.loc[mat, month]), used[mat]))
+    return pd.DataFrame(rows, columns=["material_id", "month", "model", "forecast", "actual", "source_model"])
+
+
+def quantile_rolling(p2_model: p2.P2Model, start: str, end: str) -> pd.DataFrame:
+    """Cuantiles 10/50/90 de LightGBM con origen móvil."""
+    rows = []
+    for month in months_between(start, end):
+        origin = str(pd.Period(month, freq="M") - 1)
+        qs = {q: p2_model.lgbm.predict(origin, "quantile", q) for q in (0.1, 0.5, 0.9)}
+        for mat in p2_model.abc:
+            rows.append((mat, month, *(float(qs[q].get(mat, float("nan"))) for q in (0.1, 0.5, 0.9))))
+    return pd.DataFrame(rows, columns=["material_id", "month", "q10", "q50", "q90"])
+
+
+def pinball(actual: pd.Series, pred: pd.Series, q: float, weight: pd.Series) -> float | None:
+    """Pinball loss valorizada y escalada por la demanda valorizada."""
+    ok = actual.notna() & pred.notna()
+    den = float((weight[ok] * actual[ok]).sum())
+    if den == 0:
+        return None
+    diff = actual[ok] - pred[ok]
+    loss = diff.clip(lower=0) * q + (-diff).clip(lower=0) * (1 - q)
+    return float((weight[ok] * loss).sum() / den)
+
+
+def write_forecast_validation(w: Writer, data: Data, fit: p1.P1Fit, p2_model: p2.P2Model,
+                              quantiles: pd.DataFrame) -> pd.DataFrame:
     """WAPE/sesgo por modelo en validación interna y prueba (origen móvil, materiales ABC)."""
     cls = policies.material_classes(data)
     cost = data.catalog.set_index("id_material")["costo_unitario_cop"].astype(float)
@@ -163,21 +207,29 @@ def write_forecast_validation(w: Writer, data: Data, fit: p1.P1Fit) -> pd.DataFr
 
     test_fc = None
     for period, (start, end) in [("internal_validation", config.INTERNAL_VALIDATION), ("test", config.TEST)]:
-        fc = models.rolling_forecasts(demand, start, end)
+        fc = pd.concat([models.rolling_forecasts(demand, start, end), p2_model.lgbm.rolling(start, end)],
+                       ignore_index=True)
         if period == "test":
             sel = fc[fc.apply(lambda r: r["model"] == fit.model_used.get(r["material_id"]), axis=1)].copy()
             sel["model"] = "p1_selected"
-            fc = pd.concat([fc, sel], ignore_index=True)
+            fc = pd.concat([fc, sel, p2_selected_rolling(p2_model, start, end).drop(columns="source_model")],
+                           ignore_index=True)
             test_fc = fc
+        q90 = quantiles.set_index(["material_id", "month"])["q90"] if period == "test" else None
         groupers = {"global": lambda m: "ABC", "class": lambda m: cls[m], "pattern": lambda m: fit.pattern.get(m)}
         for gb, key in groupers.items():
             rows = []
             grp = fc["material_id"].map(key)
             for (group, model), d in fc.groupby([grp, fc["model"]]):
                 em = models.error_metrics(d, cost)
+                pb = None
+                if q90 is not None and model == "lightgbm":
+                    pred = pd.Series([q90.get((m, mo)) for m, mo in zip(d["material_id"], d["month"])],
+                                     index=d.index, dtype=float)
+                    pb = pinball(d["actual"], pred, 0.9, d["material_id"].map(cost))
                 rows.append({"group": group, "model": model, "is_benchmark": model in models.BENCHMARKS,
                              "wape": em["wape"], "wape_units": models.unit_wape(d), "bias": em["bias"],
-                             "pinball_q90": None, "n_materials": em["n_materials"]})
+                             "pinball_q90": pb, "n_materials": em["n_materials"]})
             w.write(f"validation/forecast/{period}_{gb}.json",
                     {"group_by": gb, "period": period, "rows": rows, "reference_benchmarks": reference},
                     "ForecastValidationData")
@@ -217,6 +269,12 @@ def main(argv=None) -> int:
     fit = p1.fit_forecasts(data, config.TRAIN[1])
     p1_params, records["P1"] = p1.simulate_p1(data, fit, test_start, test_end, sl_ab)
     target_S = p1_params.loc[p1_params["status"] == "ok", "S"].astype(float).to_dict()
+
+    # ---------- P2 ----------
+    sl_p2, tuning_p2 = p2.tune_service_level(data)
+    p2_model = p2.P2Model.build(data, config.TRAIN[1])
+    p2_params, records["P2"] = p2.simulate_p2(p2_model, test_start, test_end, sl_p2)
+    quantiles = quantile_rolling(p2_model, test_start, test_end)
     pending = kpis.pending_plan_qty(data, month_end(test_end))
 
     w = Writer(args.out)
@@ -242,27 +300,29 @@ def main(argv=None) -> int:
                              "fill_rate_value_error_pp": chk["fill_rate_value_error_pp"]},
         }, "CompareData")
 
-    write_frontier(w, data, fit, records, sl_ab)
-    test_fc = write_forecast_validation(w, data, fit)
+    write_frontier(w, data, fit, p2_model, records, sl_ab, sl_p2)
+    test_fc = write_forecast_validation(w, data, fit, p2_model, quantiles)
+    w.write("validation/features.json", {"model": "lightgbm", "status": "ok",
+                                         "features": p2_model.lgbm.importance(config.TRAIN[1])},
+            "FeatureImportanceData")
 
     # ---------- Dashboard ----------
     k = all_kpis["ALL"]
     obs_all = records["P0_obs"]
     transit_end = obs_all[obs_all["month"] == test_end]["in_transit_value"].sum()
-    pending_p2 = kpis.not_available("COP", "SIMULACIÓN", "Escenario P2 en construcción")
     w.write("dashboard.json", {
         "period": {"start": test_start, "end": test_end},
         "current": {"capital_end": k["P0_obs"]["capital_end"], "capital_avg": k["P0_obs"]["capital_avg"],
                     "capital_in_transit_end": kpis.metric(transit_end, "COP", "CALCULADO", kpis.REF + ".1"),
                     "excess_value": k["P0_obs"]["excess_value"], "no_movement_value": k["P0_obs"]["no_movement_value"]},
         "released": {"P1": {"avg": k["P1"]["capital_released_avg"], "end": k["P1"]["capital_released_end"]},
-                     "P2": {"avg": pending_p2, "end": pending_p2}},
+                     "P2": {"avg": k["P2"]["capital_released_avg"], "end": k["P2"]["capital_released_end"]}},
         "service": {sid: {n: k[sid][n] for n in ("fill_rate_value", "fill_rate_ab", "stockouts_ab")} for sid in records},
         "top_opportunities": [],
     }, "DashboardData")
 
     # ---------- Materiales ----------
-    write_materials(w, data, records, lead_times, p1_params, sl_ab, test_fc, target_S, pending)
+    write_materials(w, data, records, lead_times, p1_params, p2_params, test_fc, quantiles, target_S, pending)
     w.write("data/audit.json", audit.build(data, lead_times), "AuditData")
 
     # ---------- Meta (al final: si algo falla antes, no hay meta y la API responde 503) ----------
@@ -291,6 +351,15 @@ def main(argv=None) -> int:
                     "bootstrap_draws": config.BOOTSTRAP_DRAWS,
                     "critical_min_S": config.CRITICAL_MIN_S_UPPER,
                 },
+                "p2": {
+                    "service_level_ab_selected": sl_p2,
+                    "selection_rule": "Misma regla que P1 en validación interna",
+                    "service_level_tuning": tuning_p2,
+                    "model_by_pattern": p2_model.model_by_pattern,
+                    "replanning": "Mensual: pronóstico y (s,S) recalculados al cierre de cada mes con datos hasta ese mes",
+                    "lightgbm": {"objective": "tweedie", "num_boost_round": ml.NUM_BOOST_ROUND,
+                                 **{k: v for k, v in ml.PARAMS.items() if k != "verbose"}},
+                },
             },
             "assumptions": [
                 "Costo unitario de referencia del catálogo constante en todo el período",
@@ -298,6 +367,8 @@ def main(argv=None) -> int:
                 "OC abiertas al inicio de la prueba llegan en su fecha real de recepción (hecho exógeno)",
                 "Planes conocidos el día de corte de datos (30/11/2026) se atienden en el período siguiente",
                 "P1 usa parámetros fijos calculados con datos hasta nov 2025 (sin reajuste mensual)",
+                "P2 recalcula pronóstico y (s,S) cada cierre de mes con datos hasta ese mes",
+                "D/E: P2 igual a P1; las órdenes ya se emiten al conocer el plan y las cancelaciones llegan 3 días antes",
                 "Excedente ABC medido contra S de P1; D/E contra planes abiertos conocidos al cierre",
             ],
             "limitations": [
@@ -319,21 +390,27 @@ def main(argv=None) -> int:
     print(f"motor P0: error capital {e['capital_avg_error_pct']:.2f}% · "
           f"error fill rate {e['_fill_rate_error_rel_pct']:.2f}% · {'OK' if e['passed'] else 'FUERA DE TOLERANCIA'}")
     print(f"P1: nivel de servicio A/B elegido en validación = {sl_ab}")
+    print(f"P2: nivel de servicio A/B elegido en validación = {sl_p2} · modelos {p2_model.model_by_pattern}")
     for g in ("ALL", "AB"):
         kk = all_kpis[g]
-        print(f"  [{g}] capital promedio P0_sim {kk['P0_sim']['capital_avg']['value'] / 1e6:,.0f} M · "
-              f"P1 {kk['P1']['capital_avg']['value'] / 1e6:,.0f} M · liberado {kk['P1']['capital_released_avg']['value'] / 1e6:,.0f} M · "
-              f"FR A/B {kk['P0_sim']['fill_rate_ab']['value']:.3f} → {kk['P1']['fill_rate_ab']['value']:.3f}")
+        for sid in ("P1", "P2"):
+            print(f"  [{g}] {sid}: capital promedio {kk[sid]['capital_avg']['value'] / 1e6:,.0f} M "
+                  f"(P0_sim {kk['P0_sim']['capital_avg']['value'] / 1e6:,.0f} M) · liberado "
+                  f"{kk[sid]['capital_released_avg']['value'] / 1e6:,.0f} M · FR A/B "
+                  f"{kk['P0_sim']['fill_rate_ab']['value']:.3f} → {kk[sid]['fill_rate_ab']['value']:.3f}")
     return 0
 
 
 def write_materials(w: Writer, data: Data, records: dict, lead_times: pd.DataFrame, p1_params: pd.DataFrame,
-                    sl_ab: float, test_fc: pd.DataFrame, target_S: dict, pending: dict):
+                    p2_params: pd.DataFrame, test_fc: pd.DataFrame, quantiles: pd.DataFrame, target_S: dict,
+                    pending: dict):
     cat = data.catalog.set_index("id_material")
     train_m = data.monthly[(data.monthly["month"] >= config.TRAIN[0]) & (data.monthly["month"] <= config.TRAIN[1])]
     last_obs = data.monthly[data.monthly["month"] == data.monthly["month"].max()].set_index("id_material")
     hist_params = data.monthly.groupby("id_material")[["pp_historico", "sm_historico"]].first()
     sel_fc = test_fc[test_fc["model"] == "p1_selected"] if test_fc is not None else pd.DataFrame()
+    p2_fc = test_fc[test_fc["model"] == "p2_selected"] if test_fc is not None else pd.DataFrame()
+    q_idx = quantiles.set_index(["material_id", "month"])
     index = []
     for mat, c in cat.iterrows():
         series = train_m[train_m["id_material"] == mat].set_index("month")["demanda"]
@@ -350,7 +427,7 @@ def write_materials(w: Writer, data: Data, records: dict, lead_times: pd.DataFra
             "opportunity_count": 0, "data_status": "ok" if has_hist else "insufficient_data",
         })
 
-        pol = material_policies(mat, klass, has_hist, hist_params, p1_params)
+        pol = material_policies(mat, klass, has_hist, hist_params, p1_params, p2_params)
         kbs = {}
         if has_hist:
             ref = records["P0_sim"][records["P0_sim"]["material_id"] == mat]
@@ -380,7 +457,7 @@ def write_materials(w: Writer, data: Data, records: dict, lead_times: pd.DataFra
 
         obs_rows = data.monthly[data.monthly["id_material"] == mat].sort_values("month")
         simulated = {}
-        for sid in ("P0_sim", "P1"):
+        for sid in ("P0_sim", "P1", "P2"):
             rows = records[sid][records[sid]["material_id"] == mat]
             if len(rows):
                 simulated[sid] = [{"month": r.month, "closing_stock": r.closing_stock, "served": r.served,
@@ -391,6 +468,12 @@ def write_materials(w: Writer, data: Data, records: dict, lead_times: pd.DataFra
         forecasts = [{"model": model_name, "origin_month": str(pd.Period(r.month, freq="M") - 1), "month": r.month,
                       "mean": r.forecast, "q10": None, "q50": None, "q90": None, "used_in": ["P1"]}
                      for r in fc_rows.itertuples()] if model_name else []
+        for r in (p2_fc[p2_fc["material_id"] == mat].itertuples() if len(p2_fc) else []):
+            q = q_idx.loc[(mat, r.month)] if (mat, r.month) in q_idx.index else None
+            forecasts.append({"model": "p2_selected", "origin_month": str(pd.Period(r.month, freq="M") - 1),
+                              "month": r.month, "mean": r.forecast,
+                              "q10": None if q is None else q["q10"], "q50": None if q is None else q["q50"],
+                              "q90": None if q is None else q["q90"], "used_in": ["P2"]})
         w.write(f"materials/{mat}/series.json", {
             "material_id": mat, "unit": c["unidad"],
             "observed": [{"month": r.month, "opening_stock": r.stock_inicial, "receipts": r.entradas,
@@ -422,28 +505,34 @@ def write_materials(w: Writer, data: Data, records: dict, lead_times: pd.DataFra
 
 
 def material_policies(mat: str, klass: str, has_hist: bool, hist_params: pd.DataFrame,
-                      p1_params: pd.DataFrame) -> list[dict]:
+                      p1_params: pd.DataFrame, p2_params: pd.DataFrame) -> list[dict]:
     empty = {"s": None, "S": None, "safety_stock": None, "forecast_model": None, "service_level_target": None,
              "requires_technical_approval": False}
     if klass in ("D", "E"):
         return [{"scenario": "P0_sim", **empty, "status": "not_available",
                  "note": "D/E: compra por la cantidad del plan, sin PP/SM permanentes"},
                 {"scenario": "P1", **empty, "status": "not_available",
-                 "note": "D/E: compra por plan descontando stock no comprometido con otros planes abiertos"}]
+                 "note": "D/E: compra por plan descontando stock no comprometido con otros planes abiertos"},
+                {"scenario": "P2", **empty, "status": "not_available",
+                 "note": "D/E: igual que P1"}]
     if not has_hist:
         return [{"scenario": sid, **empty, "status": "insufficient_data", "note": "Material nuevo sin historia"}
-                for sid in ("P0_sim", "P1")]
+                for sid in ("P0_sim", "P1", "P2")]
     pp, sm = hist_params.loc[mat, "pp_historico"], hist_params.loc[mat, "sm_historico"]
     out = [{"scenario": "P0_sim", **empty, "s": pp, "S": sm, "status": "ok", "note": "PP/SM históricos (regla ADIN)"}]
-    if mat in p1_params.index and p1_params.loc[mat, "status"] == "ok":
-        r = p1_params.loc[mat]
-        lowers = klass in ("A", "B") and (r["S"] < sm or r["s"] < pp)
-        out.append({"scenario": "P1", "s": r["s"], "S": r["S"], "safety_stock": r["safety_stock"],
-                    "forecast_model": r["forecast_model"], "service_level_target": r["service_level"],
-                    "requires_technical_approval": bool(lowers), "status": "ok",
-                    "note": "Reduce parámetros de un material crítico: requiere aprobación técnica" if lowers else None})
-    else:
-        out.append({"scenario": "P1", **empty, "status": "insufficient_data", "note": "Sin pronóstico"})
+    for sid, params, extra in (("P1", p1_params, None),
+                               ("P2", p2_params, "Parámetros del último cierre (nov 2026); se recalculan cada mes")):
+        if mat in params.index and params.loc[mat, "status"] == "ok":
+            r = params.loc[mat]
+            lowers = klass in ("A", "B") and (r["S"] < sm or r["s"] < pp)
+            notes = [n for n in (extra, "Reduce parámetros de un material crítico: requiere aprobación técnica"
+                                 if lowers else None) if n]
+            out.append({"scenario": sid, "s": r["s"], "S": r["S"], "safety_stock": r["safety_stock"],
+                        "forecast_model": r["forecast_model"], "service_level_target": r["service_level"],
+                        "requires_technical_approval": bool(lowers), "status": "ok",
+                        "note": "; ".join(notes) or None})
+        else:
+            out.append({"scenario": sid, **empty, "status": "insufficient_data", "note": "Sin pronóstico"})
     return out
 
 

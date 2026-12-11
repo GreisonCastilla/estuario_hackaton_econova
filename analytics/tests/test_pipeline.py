@@ -184,3 +184,31 @@ def test_plan_net_frees_stock_of_cancelled_plan():
     inp = MaterialInput("X", initial_stock=4, pipeline=[], demand={"2025-02": 0}, plan_events=[cancelled, ev])
     recs = simulate_material(inp, ["2025-02"], Policy("plan", plan_mode="net"), lambda *_: 10)
     assert recs[0]["ordered_qty"] == 1
+
+
+# ---------- P2 ----------
+
+import p2  # noqa: E402
+
+
+def test_engine_uses_monthly_schedule():
+    inp = MaterialInput("X", initial_stock=2, pipeline=[], demand={"2025-01": 0, "2025-02": 0})
+    sched = {"2025-01": (1.0, 2.0), "2025-02": (3.0, 6.0)}
+    recs = simulate_material(inp, ["2025-01", "2025-02"], Policy("sS", s=1, S=2, schedule=sched), lambda *_: 40)
+    assert recs[0]["orders_count"] == 0        # posición 2 > s=1
+    assert recs[1]["ordered_qty"] == 4         # posición 2 <= s=3 -> pide 6-2
+
+
+@needs_excel
+def test_p2_schedule_does_not_use_future_data(data):
+    """Los parámetros de P2 al cierre de un mes no cambian si se altera la demanda posterior."""
+    month = "2026-02"
+    model = p2.P2Model.build(data, config.TRAIN[1])
+    sched, _ = p2.schedule(model, model.abc[:15], [month], 0.9)
+
+    m = data.monthly.copy()
+    m.loc[m["month"] > month, "demanda"] *= 10
+    altered = dataclasses.replace(data, monthly=m)
+    model2 = p2.P2Model.build(altered, config.TRAIN[1])
+    sched2, _ = p2.schedule(model2, model2.abc[:15], [month], 0.9)
+    assert sched == sched2

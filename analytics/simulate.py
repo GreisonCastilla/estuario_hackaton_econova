@@ -63,6 +63,13 @@ class Policy:
     s: Optional[float] = None
     S: Optional[float] = None
     plan_mode: str = "replay"
+    # Parámetros por mes de revisión (re-planificación). Si falta un mes se usan s y S.
+    schedule: Optional[dict] = None
+
+    def params_for(self, month: str) -> tuple[Optional[float], Optional[float]]:
+        if self.schedule and month in self.schedule:
+            return self.schedule[month]
+        return self.s, self.S
 
 
 @dataclass
@@ -126,8 +133,8 @@ def simulate_material(inp: MaterialInput, months: list[str], policy: Policy,
         receipts = sum(o.qty for o in arriving)
         pipeline = [o for o in pipeline if o.arrival != m]
         stock += receipts
-        over_max_receipt = bool(receipts > 0 and policy.kind == "sS" and policy.S is not None
-                                and stock > policy.S)
+        s_m, S_m = policy.params_for(m)
+        over_max_receipt = bool(receipts > 0 and policy.kind == "sS" and S_m is not None and stock > S_m)
 
         # 3. Demanda
         demand = inp.demand.get(m)
@@ -139,10 +146,10 @@ def simulate_material(inp: MaterialInput, months: list[str], policy: Policy,
             stock -= served
 
         # 4. Revisión ABC al cierre
-        if policy.kind == "sS" and policy.s is not None and policy.S is not None:
+        if policy.kind == "sS" and s_m is not None and S_m is not None:
             position = stock + sum(o.qty for o in pipeline)
-            if position <= policy.s:
-                q = max(0.0, policy.S - position)
+            if position <= s_m:
+                q = max(0.0, S_m - position)
                 if q > 0:
                     issue = month_end(m)
                     lt = lead_time(inp.material_id, issue, "replenishment")
