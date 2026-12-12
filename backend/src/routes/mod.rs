@@ -5,7 +5,7 @@ use std::sync::Arc;
 use axum::Json;
 use axum::Router;
 use axum::http::{HeaderValue, Method, header};
-use axum::routing::get;
+use axum::routing::{get, post};
 use serde::Serialize;
 use serde_json::{Value, json};
 use tower_http::cors::{AllowOrigin, CorsLayer};
@@ -14,8 +14,10 @@ use tower_http::trace::TraceLayer;
 use crate::error::AppError;
 use crate::state::AppState;
 
+mod catalog;
 mod dashboard;
 mod health;
+mod live;
 mod materials;
 mod meta;
 mod opportunities;
@@ -45,7 +47,7 @@ pub fn router(state: SharedState) -> Router {
         .allow_origin(AllowOrigin::list(
             DEV_ORIGINS.into_iter().map(HeaderValue::from_static),
         ))
-        .allow_methods([Method::GET, Method::OPTIONS])
+        .allow_methods([Method::GET, Method::POST, Method::OPTIONS])
         .allow_headers([header::CONTENT_TYPE, header::ACCEPT]);
 
     Router::new()
@@ -70,6 +72,16 @@ pub fn router(state: SharedState) -> Router {
             "/api/materials/{material_id}/plans",
             get(materials::get_plans),
         )
+        .route(
+            "/api/materials/{material_id}/suppliers",
+            get(materials::get_suppliers),
+        )
+        .route("/api/assets", get(catalog::list_assets))
+        .route("/api/assets/{equipment_id}", get(catalog::get_asset))
+        .route("/api/suppliers", get(catalog::list_suppliers))
+        .route("/api/suppliers/{supplier_id}", get(catalog::get_supplier))
+        .route("/api/plans", get(catalog::list_plans))
+        .route("/api/purchase-orders", get(catalog::list_purchase_orders))
         .route("/api/opportunities", get(opportunities::list_opportunities))
         .route(
             "/api/opportunities/{opportunity_id}",
@@ -90,6 +102,21 @@ pub fn router(state: SharedState) -> Router {
         .route(
             "/api/recommendations/export",
             get(recommendations::export_recommendations),
+        )
+        .route("/api/live/assets", get(live::get_live))
+        .route(
+            "/api/live/assets/{equipment_id}/damage",
+            post(live::post_damage),
+        )
+        .route(
+            "/api/live/assets/{equipment_id}/repair",
+            post(live::post_repair),
+        )
+        .route("/api/live/reset", post(live::post_reset))
+        .route("/api/live/cascade", get(live::get_cascade))
+        .route(
+            "/api/devices/{device_id}/heartbeat",
+            post(live::post_heartbeat),
         )
         .fallback(fallback)
         .layer(TraceLayer::new_for_http())

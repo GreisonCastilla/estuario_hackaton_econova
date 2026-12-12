@@ -3,7 +3,8 @@ info:
   title: RDOP API — Inteligencia de inventarios REFICAR
   version: 0.1.0
   description: |
-    API de solo lectura que sirve los resultados del pipeline `analytics/`.
+    API que sirve los resultados del pipeline `analytics/` (solo lectura) y una capa en vivo
+    en memoria (`/api/live/*`, `/api/devices/*`, rotulada SIMULACIÓN) que no modifica esos resultados.
 
     Reglas del contrato:
     - Toda respuesta exitosa es `{ "meta": ResponseMeta, "data": ... }`.
@@ -24,6 +25,10 @@ tags:
   - name: validación
   - name: what-if
   - name: recomendaciones
+  - name: equipos
+  - name: proveedores
+  - name: registros
+  - name: en vivo
 
 paths:
   /health:
@@ -560,6 +565,277 @@ paths:
         '404': { $ref: '#/components/responses/NotFound' }
         '503': { $ref: '#/components/responses/NotLoaded' }
 
+  /api/assets:
+    get:
+      tags: [equipos]
+      summary: Los 74 equipos ACT-xxx con su material, inventario, recomendación, oportunidades, planes y OC abiertas
+      description: |
+        Puente real Catalogo.id_equipo (un material por equipo). Sin datos de condición: no hay salud ni fallas.
+      operationId: listAssets
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/Envelope'
+                  - properties:
+                      data: { type: array, items: { $ref: '#/components/schemas/AssetSummary' } }
+        '503': { $ref: '#/components/responses/NotLoaded' }
+
+  /api/assets/{equipment_id}:
+    get:
+      tags: [equipos]
+      summary: Ficha de un equipo
+      operationId: getAsset
+      parameters:
+        - { name: equipment_id, in: path, required: true, schema: { type: string, pattern: '^ACT-[0-9]{3}$' } }
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/Envelope'
+                  - properties:
+                      data: { $ref: '#/components/schemas/AssetSummary' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '503': { $ref: '#/components/responses/NotLoaded' }
+
+  /api/suppliers:
+    get:
+      tags: [proveedores]
+      summary: Ficha de los proveedores calculada de la hoja Compras
+      description: |
+        Lead time real, % a tiempo, retraso, precio pagado frente al catálogo y puntuación (CALCULADO). La ubicación no existe en el Excel.
+      operationId: listSuppliers
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/Envelope'
+                  - properties:
+                      data: { $ref: '#/components/schemas/SuppliersData' }
+        '503': { $ref: '#/components/responses/NotLoaded' }
+
+  /api/suppliers/{supplier_id}:
+    get:
+      tags: [proveedores]
+      summary: Ficha de un proveedor
+      operationId: getSupplier
+      parameters:
+        - { name: supplier_id, in: path, required: true, schema: { type: string, pattern: '^PV-[0-9]{2}$' } }
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/Envelope'
+                  - properties:
+                      data: { $ref: '#/components/schemas/SupplierProfile' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '503': { $ref: '#/components/responses/NotLoaded' }
+
+  /api/materials/{material_id}/suppliers:
+    get:
+      tags: [proveedores]
+      summary: Proveedor habitual y alternativos de la misma familia (HIPOTÉTICO)
+      description: |
+        Alternativos = proveedores que ya surtieron la misma familia en Compras (plan.md §3.2). No hay registro de que surtan el material ni de su precio.
+      operationId: getMaterialSuppliers
+      parameters:
+        - $ref: '#/components/parameters/MaterialId'
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/Envelope'
+                  - properties:
+                      data: { $ref: '#/components/schemas/MaterialSuppliersData' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '503': { $ref: '#/components/responses/NotLoaded' }
+
+  /api/plans:
+    get:
+      tags: [registros]
+      summary: Los 143 planes de mantenimiento y paradas (hoja Planes)
+      operationId: listPlans
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/Envelope'
+                  - properties:
+                      data: { $ref: '#/components/schemas/PlansData' }
+        '503': { $ref: '#/components/responses/NotLoaded' }
+
+  /api/purchase-orders:
+    get:
+      tags: [registros]
+      summary: Las 411 órdenes de compra (hoja Compras)
+      operationId: listPurchaseOrders
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/Envelope'
+                  - properties:
+                      data: { $ref: '#/components/schemas/PurchaseOrdersData' }
+        '503': { $ref: '#/components/responses/NotLoaded' }
+
+  /api/live/assets:
+    get:
+      tags: [en vivo]
+      summary: Estado en vivo de los equipos (SIMULACIÓN), consulta larga
+      description: |
+        Estado en memoria: salud, parada, causa, repuesto consumido y acción recalculada con los s/S de P2.
+        Con `since` igual a la versión actual espera hasta `wait` segundos un cambio antes de responder.
+        No cambia P0/P1/P2 ni los KPIs.
+      operationId: getLiveAssets
+      parameters:
+        - { name: since, in: query, schema: { type: integer, minimum: 0 } }
+        - { name: wait, in: query, schema: { type: integer, minimum: 0, maximum: 30, default: 0 } }
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/Envelope'
+                  - properties:
+                      data: { $ref: '#/components/schemas/LiveSnapshot' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '503': { $ref: '#/components/responses/NotLoaded' }
+
+  /api/live/assets/{equipment_id}/damage:
+    post:
+      tags: [en vivo]
+      summary: Daña un equipo (SIMULACIÓN); con stop o salud 0 lo para y consume un repuesto
+      operationId: damageLiveAsset
+      parameters:
+        - { name: equipment_id, in: path, required: true, schema: { type: string, pattern: '^ACT-[0-9]{3}$' } }
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/DamageRequest' }
+      responses:
+        '200': { $ref: '#/components/responses/LiveAssetReply' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '503': { $ref: '#/components/responses/NotLoaded' }
+
+  /api/live/assets/{equipment_id}/repair:
+    post:
+      tags: [en vivo]
+      summary: Repara un equipo (salud 100, en marcha); el repuesto consumido no se devuelve
+      operationId: repairLiveAsset
+      parameters:
+        - { name: equipment_id, in: path, required: true, schema: { type: string, pattern: '^ACT-[0-9]{3}$' } }
+      responses:
+        '200': { $ref: '#/components/responses/LiveAssetReply' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '503': { $ref: '#/components/responses/NotLoaded' }
+
+  /api/live/reset:
+    post:
+      tags: [en vivo]
+      summary: Vuelve la simulación al estado inicial (stock del corte, todo en marcha)
+      operationId: resetLive
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/Envelope'
+                  - properties:
+                      data:
+                        type: object
+                        required: [version]
+                        properties: { version: { type: integer } }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '503': { $ref: '#/components/responses/NotLoaded' }
+
+  /api/live/cascade:
+    get:
+      tags: [en vivo]
+      summary: Aguas arriba y abajo de un equipo en el grafo de cascada HIPOTÉTICO
+      description: |
+        El Excel no relaciona equipos entre sí: el grafo está declarado a mano en `analytics/live_graph.py`.
+      operationId: getLiveCascade
+      parameters:
+        - { name: asset_id, in: query, required: true, schema: { type: string, pattern: '^ACT-[0-9]{3}$' } }
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/Envelope'
+                  - properties:
+                      data: { $ref: '#/components/schemas/CascadeView' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '503': { $ref: '#/components/responses/NotLoaded' }
+
+  /api/devices/{device_id}/heartbeat:
+    post:
+      tags: [en vivo]
+      summary: Latido de un dispositivo (ESP32); sin latido por 6 s el equipo se para por pérdida de comunicación
+      operationId: deviceHeartbeat
+      parameters:
+        - { name: device_id, in: path, required: true, schema: { type: string, pattern: '^[A-Za-z0-9_-]{1,32}$' } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/HeartbeatRequest' }
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/Envelope'
+                  - properties:
+                      data:
+                        type: object
+                        required: [version, asset_id]
+                        properties:
+                          version: { type: integer }
+                          asset_id: { type: string }
+                          status: { oneOf: [{ $ref: '#/components/schemas/LiveAssetStatus' }, { type: 'null' }] }
+                          health: { type: [number, 'null'] }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '503': { $ref: '#/components/responses/NotLoaded' }
+
 components:
   parameters:
     ClassGroup:
@@ -582,6 +858,20 @@ components:
       schema: { type: integer, minimum: 1, maximum: 200, default: 50 }
 
   responses:
+    LiveAssetReply:
+      description: Versión y estado del equipo tras el cambio
+      content:
+        application/json:
+          schema:
+            allOf:
+              - $ref: '#/components/schemas/Envelope'
+              - properties:
+                  data:
+                    type: object
+                    required: [version, asset]
+                    properties:
+                      version: { type: integer }
+                      asset: { $ref: '#/components/schemas/LiveAsset' }
     BadRequest:
       description: Parámetro inválido
       content:
@@ -646,7 +936,7 @@ components:
     Unit:
       type: string
       description: '`units` = unidades de medida del propio material; nunca se agrega entre materiales'
-      enum: [COP, ratio, count, months, days, units]
+      enum: [COP, ratio, count, months, days, units, score]
     Metric:
       type: object
       description: Cifra de negocio con tipo, estado y referencia a su definición
@@ -969,6 +1259,14 @@ components:
         capital_last: { type: [number, 'null'], description: 'COP' }
         opportunity_count: { type: integer }
         data_status: { $ref: '#/components/schemas/DataStatus' }
+        equipment_id: { type: [string, 'null'], description: 'Equipo ACT-xxx (Catalogo.id_equipo)' }
+        supplier_id: { type: [string, 'null'], description: 'Proveedor habitual del catálogo' }
+        unit_cost_cop: { type: [number, 'null'] }
+        lead_time_p50_days: { type: [number, 'null'] }
+        lead_time_p90_days: { type: [number, 'null'] }
+        lead_time_source: { type: [string, 'null'], enum: [empirical, nominal, not_available, null] }
+        critical_operational: { type: [boolean, 'null'] }
+        critical_process: { type: [boolean, 'null'] }
     MaterialDetail:
       type: object
       required: [catalog, demand_profile, lead_time, policies, kpis_by_scenario]
@@ -1346,3 +1644,318 @@ components:
         status: { $ref: '#/components/schemas/DataStatus' }
         label: { type: string, const: PREDICCIÓN }
         note: { type: [string, 'null'] }
+
+    # ---------- Equipos ----------
+    AssetRecommendation:
+      type: [object, 'null']
+      description: 'Recomendación del material al 01/12/2026 (PREDICCIÓN)'
+      properties:
+        action: { type: string, enum: [order, review_open_order, reduce, none] }
+        s: { type: [number, 'null'] }
+        S: { type: [number, 'null'] }
+        position: { type: [number, 'null'] }
+        suggested_qty: { type: [number, 'null'] }
+        order_by: { type: [string, 'null'], format: date }
+        value_cop: { type: [number, 'null'] }
+        requires_technical_approval: { type: boolean }
+        note: { type: [string, 'null'] }
+    AssetSummary:
+      type: object
+      required: [equipment_id, equipment_type, class, material_id, material_description, supplier_id, lead_time,
+                 stock_last, recommendation, opportunities, pending_plans, open_orders]
+      properties:
+        equipment_id: { type: string, example: ACT-007 }
+        equipment_type: { type: string, example: Bomba }
+        class: { $ref: '#/components/schemas/MaterialClass' }
+        critical_operational: { type: boolean }
+        critical_process: { type: boolean }
+        material_id: { type: string }
+        material_description: { type: string }
+        family: { type: string }
+        unit: { type: string }
+        supplier_id: { type: [string, 'null'] }
+        unit_cost_cop: { type: [number, 'null'] }
+        installed_qty: { type: [number, 'null'] }
+        lead_time:
+          type: object
+          properties:
+            p50_days: { type: [number, 'null'] }
+            p90_days: { type: [number, 'null'] }
+            source: { type: [string, 'null'], enum: [empirical, nominal, not_available, null] }
+        stock_last: { type: [number, 'null'], description: 'Stock físico al cierre del último mes observado' }
+        in_transit_last: { type: [number, 'null'] }
+        stock_month: { type: string }
+        recommendation:
+          type: object
+          properties:
+            P1: { $ref: '#/components/schemas/AssetRecommendation' }
+            P2: { $ref: '#/components/schemas/AssetRecommendation' }
+        opportunities:
+          type: array
+          items:
+            type: object
+            properties:
+              id: { type: string }
+              type: { $ref: '#/components/schemas/OpportunityType' }
+              risk: { $ref: '#/components/schemas/RiskLevel' }
+        last_executed_plan:
+          type: [object, 'null']
+          properties:
+            plan_id: { type: string }
+            plan_type: { type: string }
+            executed_on: { type: string, format: date }
+        pending_plans:
+          type: array
+          items:
+            type: object
+            properties:
+              plan_id: { type: string }
+              plan_type: { type: string }
+              scheduled_on: { type: string, format: date }
+              planned_qty: { type: number }
+        open_orders:
+          type: array
+          items:
+            type: object
+            properties:
+              po_id: { type: string }
+              promised_on: { type: [string, 'null'], format: date }
+              ordered_qty: { type: number }
+
+    # ---------- Proveedores ----------
+    SuppliersData:
+      type: object
+      required: [score_weights, score_definition, items]
+      properties:
+        score_weights:
+          type: object
+          additionalProperties: { type: number }
+          example: { lead_time: 0.35, on_time: 0.3, delay: 0.2, price: 0.15 }
+        score_definition: { type: string }
+        items:
+          type: array
+          items: { $ref: '#/components/schemas/SupplierProfile' }
+    SupplierProfile:
+      type: object
+      required: [supplier_id, orders, lead_time_p50, on_time_rate, delay_p50, price_vs_reference, score, materials,
+                 families, location]
+      properties:
+        supplier_id: { type: string, example: PV-05 }
+        orders: { type: integer }
+        orders_received: { type: integer }
+        orders_open: { type: integer }
+        first_order_on: { type: string, format: date }
+        last_order_on: { type: string, format: date }
+        next_promised_on: { type: [string, 'null'], format: date }
+        lead_time_p50: { $ref: '#/components/schemas/Metric' }
+        lead_time_p90: { $ref: '#/components/schemas/Metric' }
+        on_time_rate: { $ref: '#/components/schemas/Metric' }
+        delay_p50: { $ref: '#/components/schemas/Metric' }
+        price_vs_reference: { $ref: '#/components/schemas/Metric' }
+        spend_cop: { $ref: '#/components/schemas/Metric' }
+        score: { $ref: '#/components/schemas/Metric' }
+        score_parts:
+          type: object
+          additionalProperties: { type: [number, 'null'] }
+        rank: { type: [integer, 'null'] }
+        materials: { type: array, items: { type: string } }
+        families: { type: array, items: { type: string } }
+        by_family:
+          type: array
+          items:
+            type: object
+            properties:
+              family: { type: string }
+              orders: { type: integer }
+              lead_time_p50_days: { type: [number, 'null'] }
+              lead_time_p90_days: { type: [number, 'null'] }
+        location:
+          type: object
+          description: 'El Excel no trae ubicación: siempre not_available'
+          properties:
+            city: { type: 'null' }
+            status: { $ref: '#/components/schemas/DataStatus' }
+            note: { type: string }
+    SupplierOption:
+      type: object
+      required: [supplier_id, role, label]
+      properties:
+        supplier_id: { type: string }
+        role: { type: string, enum: [habitual, alternative] }
+        label: { type: string, enum: [OBSERVADO, HIPOTÉTICO] }
+        lead_time_p50_days: { type: [number, 'null'] }
+        lead_time_p90_days: { type: [number, 'null'] }
+        lead_time_source: { type: [string, 'null'], description: 'empirical / nominal (material) o family (alternativo)' }
+        family_orders: { type: [integer, 'null'] }
+        score: { type: [number, 'null'] }
+        note: { type: [string, 'null'] }
+    MaterialSuppliersData:
+      type: object
+      required: [material_id, habitual, alternatives, rule]
+      properties:
+        material_id: { type: string }
+        family: { type: string }
+        habitual: { $ref: '#/components/schemas/SupplierOption' }
+        alternatives:
+          type: array
+          items: { $ref: '#/components/schemas/SupplierOption' }
+        rule: { type: string }
+
+    # ---------- Registros globales ----------
+    PlansData:
+      type: object
+      required: [items]
+      properties:
+        items:
+          type: array
+          items: { $ref: '#/components/schemas/Plan' }
+    PurchaseOrdersData:
+      type: object
+      required: [items]
+      properties:
+        items:
+          type: array
+          items: { $ref: '#/components/schemas/PurchaseOrder' }
+
+    # ---------- Capa en vivo (SIMULACIÓN / HIPOTÉTICO) ----------
+    CascadeEdge:
+      type: object
+      required: [from, to, type, factor, reason]
+      properties:
+        from: { type: string, pattern: '^ACT-[0-9]{3}$' }
+        to: { type: string, pattern: '^ACT-[0-9]{3}$' }
+        type: { type: string, enum: [hard, soft], description: 'hard: el de abajo se para; soft: pierde factor × (100 − salud de origen)' }
+        factor: { type: number, minimum: 0, maximum: 1 }
+        reason: { type: string }
+    CascadeGraph:
+      type: object
+      required: [label, note, edges]
+      properties:
+        label: { type: string, const: HIPOTÉTICO }
+        note: { type: string }
+        edges:
+          type: array
+          items: { $ref: '#/components/schemas/CascadeEdge' }
+    LiveAssetStatus:
+      type: string
+      enum: [running, degraded, stopped]
+    LiveFallback:
+      type: object
+      required: [supplier_id, lead_time_p50_days, label]
+      properties:
+        supplier_id: { type: string }
+        lead_time_p50_days: { type: number }
+        label: { type: string, const: HIPOTÉTICO }
+    LiveSpare:
+      type: object
+      required: [material_id, description, unit, shortage, consumed]
+      properties:
+        material_id: { type: string }
+        description: { type: string }
+        unit: { type: string }
+        supplier_id: { type: [string, 'null'] }
+        stock_initial: { type: [number, 'null'] }
+        stock: { type: [number, 'null'] }
+        shortage: { type: number, description: Unidades pedidas sin stock en la simulación }
+        position: { type: [number, 'null'] }
+        consumed: { type: number }
+        s: { type: [number, 'null'] }
+        S: { type: [number, 'null'] }
+        batch_action: { type: [string, 'null'], description: Acción P2 del batch }
+        action: { type: [string, 'null'], description: Acción recalculada con la posición en vivo }
+        suggested_qty: { type: [number, 'null'] }
+        eta_days: { type: [number, 'null'], description: '0 si había stock; si no, LT P50 del proveedor habitual' }
+        lead_time_p50_days: { type: [number, 'null'] }
+        fallback: { oneOf: [{ $ref: '#/components/schemas/LiveFallback' }, { type: 'null' }] }
+        note: { type: [string, 'null'] }
+    LiveAsset:
+      type: object
+      required: [equipment_id, class, health, own_health, status, spare]
+      properties:
+        equipment_id: { type: string }
+        equipment_type: { type: [string, 'null'] }
+        class: { type: string }
+        health: { type: number, minimum: 0, maximum: 100, description: Salud efectiva tras la cascada }
+        own_health: { type: number, minimum: 0, maximum: 100 }
+        status: { $ref: '#/components/schemas/LiveAssetStatus' }
+        cause: { type: [string, 'null'], enum: [damage, communication_loss, cascade, null] }
+        cascade_from: { type: [string, 'null'] }
+        component: { type: [string, 'null'] }
+        stopped_since_ms: { type: [integer, 'null'] }
+        device_id: { type: [string, 'null'] }
+        spare: { $ref: '#/components/schemas/LiveSpare' }
+    LiveDevice:
+      type: object
+      required: [device_id, asset_id, status, last_seen_ms]
+      properties:
+        device_id: { type: string }
+        asset_id: { type: string }
+        status: { type: string, enum: [online, offline, recovering] }
+        last_seen_ms: { type: integer }
+        rssi: { type: [number, 'null'] }
+        uptime_s: { type: [number, 'null'] }
+    LiveEvent:
+      type: object
+      required: [seq, at_ms, kind, message]
+      properties:
+        seq: { type: integer }
+        at_ms: { type: integer }
+        equipment_id: { type: [string, 'null'] }
+        kind: { type: string }
+        message: { type: string }
+    LiveSnapshot:
+      type: object
+      required: [version, label, server_time_ms, degraded_below, alert_below, offline_after_ms, assets, devices, events]
+      properties:
+        version: { type: integer }
+        label: { type: string, const: SIMULACIÓN }
+        server_time_ms: { type: integer }
+        degraded_below: { type: number }
+        alert_below: { type: number }
+        offline_after_ms: { type: integer }
+        assets: { type: array, items: { $ref: '#/components/schemas/LiveAsset' } }
+        devices: { type: array, items: { $ref: '#/components/schemas/LiveDevice' } }
+        events: { type: array, items: { $ref: '#/components/schemas/LiveEvent' }, description: Últimos 30 }
+    CascadeNode:
+      type: object
+      required: [equipment_id, depth, via, type, factor, reason, material_id, status, health]
+      properties:
+        equipment_id: { type: string }
+        equipment_type: { type: [string, 'null'] }
+        depth: { type: integer, minimum: 1 }
+        via: { type: string }
+        type: { type: string, enum: [hard, soft] }
+        factor: { type: number }
+        reason: { type: string }
+        material_id: { type: string }
+        stock: { type: [number, 'null'] }
+        lead_time_p50_days: { type: [number, 'null'] }
+        status: { $ref: '#/components/schemas/LiveAssetStatus' }
+        health: { type: number }
+    CascadeView:
+      type: object
+      required: [asset_id, label, note, upstream, downstream]
+      properties:
+        asset_id: { type: string }
+        label: { type: string, const: HIPOTÉTICO }
+        note: { type: string }
+        upstream: { type: array, items: { $ref: '#/components/schemas/CascadeEdge' } }
+        downstream: { type: array, items: { $ref: '#/components/schemas/CascadeNode' } }
+    DamageRequest:
+      type: object
+      additionalProperties: false
+      properties:
+        component: { type: string }
+        health: { type: number, minimum: 0, maximum: 100, description: Salud propia absoluta }
+        delta: { type: number, minimum: 0, maximum: 100, description: Puntos a restar }
+        stop: { type: boolean, description: Para el equipo por daño (consume un repuesto) }
+    HeartbeatRequest:
+      type: object
+      additionalProperties: false
+      required: [asset_id]
+      properties:
+        asset_id: { type: string, pattern: '^ACT-[0-9]{3}$' }
+        rssi: { type: number }
+        uptime_s: { type: number }
+        health: { type: number, minimum: 0, maximum: 100 }
+        fault: { type: boolean, description: Botón de falla de la ESP32 }

@@ -30,6 +30,7 @@ async fn main() -> anyhow::Result<()> {
     };
 
     let state = Arc::new(AppState::load(&results_dir));
+    tokio::spawn(watchdog(Arc::clone(&state)));
     let app = backend::router(state);
 
     let addr = SocketAddr::from(([0, 0, 0, 0], port));
@@ -43,6 +44,19 @@ async fn main() -> anyhow::Result<()> {
         .await
         .context("el servidor terminó con error")?;
     Ok(())
+}
+
+/// Perro guardián de la capa en vivo: cada segundo marca sin conexión a los dispositivos sin latido.
+async fn watchdog(state: Arc<AppState>) {
+    let mut every = tokio::time::interval(std::time::Duration::from_secs(1));
+    loop {
+        every.tick().await;
+        if let Ok(hub) = state.live() {
+            if let Err(e) = hub.write(|s| s.tick(backend::live::now_ms())) {
+                tracing::warn!(error = %e, "perro guardián");
+            }
+        }
+    }
 }
 
 async fn shutdown_signal() {

@@ -15,9 +15,11 @@ import pandas as pd
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
+import assets  # noqa: E402
 import audit  # noqa: E402
 import config  # noqa: E402
 import kpis  # noqa: E402
+import live_graph  # noqa: E402
 import ml  # noqa: E402
 import models  # noqa: E402
 import opportunities  # noqa: E402
@@ -25,6 +27,7 @@ import p1  # noqa: E402
 import p2  # noqa: E402
 import policies  # noqa: E402
 import recommend  # noqa: E402
+import suppliers  # noqa: E402
 import whatif  # noqa: E402
 from export import Writer  # noqa: E402
 from load import Data, load  # noqa: E402
@@ -325,8 +328,10 @@ def main(argv=None) -> int:
     as_of_month = data.monthly["month"].max()
     p2_now = p2.P2Model.build(data, as_of_month)
     _, p2_now_params = p2.schedule(p2_now, p2_now.abc, [as_of_month], sl_p2)
+    recs = {}
     for sid, params in (("P1", state.params), ("P2", p2_now_params)):
-        w.write(f"recommendations/{sid}.json", recommend.build(data, sid, state, params), "RecommendationsFile")
+        recs[sid] = recommend.build(data, sid, state, params)
+        w.write(f"recommendations/{sid}.json", recs[sid], "RecommendationsFile")
     w.write("opportunities/index.json", opp_summaries, "OpportunitySummary", array=True)
 
     sweeps = write_frontier(w, data, fit, p2_model, records, sl_ab, sl_p2)
@@ -367,6 +372,7 @@ def main(argv=None) -> int:
     write_materials(w, data, records, lead_times, p1_params, p2_params, test_fc, quantiles, target_S, pending,
                     opp_counts)
     w.write("data/audit.json", audit.build(data, lead_times), "AuditData")
+    write_catalog_views(w, data, lead_times, recs, opps)
 
     # ---------- Meta (al final: si algo falla antes, no hay meta y la API responde 503) ----------
     w.write("meta.json", {
@@ -454,6 +460,49 @@ def main(argv=None) -> int:
     return 0
 
 
+def po_row(r) -> dict:
+    """Fila de la hoja Compras con los nombres del contrato."""
+    return {
+        "po_id": r.id_oc, "material_id": r.id_material, "supplier_id": r.id_proveedor, "origin": r.origen_compra,
+        "plan_id": None if pd.isna(r.id_plan) else r.id_plan, "issued_on": r.fecha_emision,
+        "promised_on": r.fecha_prometida, "received_on": r.fecha_recepcion,
+        "ordered_qty": r.cantidad_ordenada, "received_qty": r.cantidad_recibida,
+        "unit_price_cop": r.precio_unitario_cop, "lead_time_days": r.lead_real_dias, "status": r.estado,
+        "period": "test" if r.fecha_emision[:7] >= config.TEST[0] else "train",
+    }
+
+
+def plan_row(r) -> dict:
+    """Fila de la hoja Planes con los nombres del contrato."""
+    return {
+        "plan_id": r.id_plan, "material_id": r.id_material, "plan_type": r.tipo_plan,
+        "known_from": r.fecha_planificacion, "scheduled_on": r.fecha_programada,
+        "planned_qty": r.cantidad_planificada, "status": r.estado,
+        "executed_on": r.fecha_ejecucion, "cancelled_on": r.fecha_cancelacion,
+    }
+
+
+def write_catalog_views(w: Writer, data: Data, lead_times: pd.DataFrame, recs: dict, opps: list[dict]):
+    """Equipos, proveedores y listados globales de planes y OC."""
+    profs = suppliers.profiles(data)
+    w.write("suppliers/index.json", {"score_weights": suppliers.SCORE_WEIGHTS,
+                                     "score_definition": suppliers.SCORE_DEFINITION, "items": profs},
+            "SuppliersData")
+    for p in profs:
+        w.write(f"suppliers/{p['supplier_id']}.json", p, "SupplierProfile")
+    for mat, alt in suppliers.alternatives(data, profs, lead_times).items():
+        w.write(f"materials/{mat}/suppliers.json", alt, "MaterialSuppliersData")
+    items = assets.build(data, lead_times, recs, opps)
+    w.write("assets/index.json", items, "AssetSummary", array=True)
+    for a in items:
+        w.write(f"assets/{a['equipment_id']}.json", a, "AssetSummary")
+    w.write("live/cascade.json", live_graph.build(items), "CascadeGraph")
+    pos = data.orders.sort_values(["fecha_emision", "id_oc"])
+    w.write("purchase_orders/index.json", {"items": [po_row(r) for r in pos.itertuples()]}, "PurchaseOrdersData")
+    pls = data.plans.sort_values(["fecha_planificacion", "id_plan"])
+    w.write("plans/index.json", {"items": [plan_row(r) for r in pls.itertuples()]}, "PlansData")
+
+
 def write_materials(w: Writer, data: Data, records: dict, lead_times: pd.DataFrame, p1_params: pd.DataFrame,
                     p2_params: pd.DataFrame, test_fc: pd.DataFrame, quantiles: pd.DataFrame, target_S: dict,
                     pending: dict, opp_counts: dict):
@@ -478,6 +527,16 @@ def write_materials(w: Writer, data: Data, records: dict, lead_times: pd.DataFra
             "pattern": prof["pattern"], "stock_last": stock_last,
             "capital_last": stock_last * cost if stock_last is not None and pd.notna(cost) else None,
             "opportunity_count": int(opp_counts.get(mat, 0)), "data_status": "ok" if has_hist else "insufficient_data",
+            "equipment_id": None if pd.isna(c["id_equipo"]) else c["id_equipo"],
+            "supplier_id": None if pd.isna(c["id_proveedor"]) else c["id_proveedor"],
+            "unit_cost_cop": None if pd.isna(cost) else float(cost),
+            "lead_time_p50_days": None if mat not in lead_times.index or pd.isna(lead_times.loc[mat, "lt_p50"])
+            else float(lead_times.loc[mat, "lt_p50"]),
+            "lead_time_p90_days": None if mat not in lead_times.index or pd.isna(lead_times.loc[mat, "lt_p90"])
+            else float(lead_times.loc[mat, "lt_p90"]),
+            "lead_time_source": str(lead_times.loc[mat, "source"]) if mat in lead_times.index else None,
+            "critical_operational": None if pd.isna(c["critico_operativo"]) else bool(c["critico_operativo"]),
+            "critical_process": None if pd.isna(c["critico_proceso"]) else bool(c["critico_proceso"]),
         })
 
         pol = material_policies(mat, klass, has_hist, hist_params, p1_params, p2_params)
@@ -538,21 +597,12 @@ def write_materials(w: Writer, data: Data, records: dict, lead_times: pd.DataFra
         }, "MaterialSeries")
 
         po = data.orders[data.orders["id_material"] == mat].sort_values("fecha_emision")
-        w.write(f"materials/{mat}/orders.json", {"material_id": mat, "items": [{
-            "po_id": r.id_oc, "material_id": mat, "supplier_id": r.id_proveedor, "origin": r.origen_compra,
-            "plan_id": None if pd.isna(r.id_plan) else r.id_plan, "issued_on": r.fecha_emision,
-            "promised_on": r.fecha_prometida, "received_on": r.fecha_recepcion,
-            "ordered_qty": r.cantidad_ordenada, "received_qty": r.cantidad_recibida,
-            "unit_price_cop": r.precio_unitario_cop, "lead_time_days": r.lead_real_dias, "status": r.estado,
-            "period": "test" if r.fecha_emision[:7] >= config.TEST[0] else "train",
-        } for r in po.itertuples()]}, "MaterialOrdersData")
+        w.write(f"materials/{mat}/orders.json", {"material_id": mat, "items": [po_row(r) for r in po.itertuples()]},
+                "MaterialOrdersData")
 
         pl = data.plans[data.plans["id_material"] == mat].sort_values("fecha_planificacion")
-        w.write(f"materials/{mat}/plans.json", {"material_id": mat, "items": [{
-            "plan_id": r.id_plan, "material_id": mat, "plan_type": r.tipo_plan, "known_from": r.fecha_planificacion,
-            "scheduled_on": r.fecha_programada, "planned_qty": r.cantidad_planificada, "status": r.estado,
-            "executed_on": r.fecha_ejecucion, "cancelled_on": r.fecha_cancelacion,
-        } for r in pl.itertuples()]}, "MaterialPlansData")
+        w.write(f"materials/{mat}/plans.json", {"material_id": mat, "items": [plan_row(r) for r in pl.itertuples()]},
+                "MaterialPlansData")
 
     w.write("materials/index.json", index, "MaterialSummary", array=True)
 

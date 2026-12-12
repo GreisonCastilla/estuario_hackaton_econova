@@ -9,6 +9,7 @@ use serde_json::Value;
 
 use crate::domain::{MaterialSummary, OpportunitySummary};
 use crate::error::AppError;
+use crate::live::{LiveHub, LiveState};
 
 const META_FILE: &str = "meta.json";
 const MATERIALS_INDEX: &str = "materials/index.json";
@@ -187,6 +188,8 @@ fn response_meta(meta: Option<&Value>, path: &Path) -> Result<ResponseMeta, Load
 #[derive(Debug)]
 pub struct AppState {
     results: Option<Results>,
+    /// Capa en vivo (SIMULACIÓN); `None` si la corrida no trae `assets/index.json`.
+    live: Option<LiveHub>,
 }
 
 impl AppState {
@@ -210,14 +213,33 @@ impl AppState {
 
     /// Estado con resultados ya cargados (usado por `load` y por los tests).
     pub fn with_results(results: Results) -> Self {
+        let live = match LiveState::from_results(&results) {
+            Ok(state) => Some(LiveHub::new(state)),
+            Err(e) => {
+                tracing::warn!(error = %e, "capa en vivo desactivada");
+                None
+            }
+        };
         Self {
             results: Some(results),
+            live,
         }
     }
 
     /// Estado sin resultados.
     pub fn empty() -> Self {
-        Self { results: None }
+        Self {
+            results: None,
+            live: None,
+        }
+    }
+
+    /// Capa en vivo, o 503 / 404 si no hay resultados o la corrida no trae equipos.
+    pub fn live(&self) -> Result<&LiveHub, AppError> {
+        self.results()?;
+        self.live
+            .as_ref()
+            .ok_or_else(|| AppError::NotGenerated("assets/index.json".to_owned()))
     }
 
     /// Resultados cargados o `AppError::ResultsNotLoaded`.

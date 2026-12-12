@@ -1,6 +1,7 @@
 //! Explorador y ficha de materiales.
 //! `GET /api/materials` filtra/ordena/pagina `materials/index.json`.
-//! `GET /api/materials/{id}[/series|/purchase-orders|/plans]` sirve materials/{id}/{detail|series|orders|plans}.json.
+//! `GET /api/materials/{id}[/series|/purchase-orders|/plans|/suppliers]` sirve
+//! materials/{id}/{detail|series|orders|plans|suppliers}.json.
 
 use axum::extract::{Path, Query, State};
 use serde::Deserialize;
@@ -118,4 +119,11 @@ pub(super) async fn get_plans(
     Path(id): Path<String>,
 ) -> ApiResult {
     material_doc(&state, &id, "plans.json")
+}
+
+pub(super) async fn get_suppliers(
+    State(state): State<SharedState>,
+    Path(id): Path<String>,
+) -> ApiResult {
+    material_doc(&state, &id, "suppliers.json")
 }

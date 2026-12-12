@@ -114,6 +114,36 @@ pub fn validate_material_id(id: &str) -> Result<(), AppError> {
     }
 }
 
+/// Valida un id con prefijo y `digits` dígitos (`ACT-000`, `PV-00`). 400 si no cumple el formato.
+fn validate_prefixed_id(
+    param: &str,
+    id: &str,
+    prefix: &str,
+    digits: usize,
+) -> Result<(), AppError> {
+    let valid = id.len() == prefix.len() + digits
+        && id.starts_with(prefix)
+        && id.bytes().skip(prefix.len()).all(|b| b.is_ascii_digit());
+    if valid {
+        Ok(())
+    } else {
+        Err(AppError::BadRequest {
+            message: format!("{param} inválido: '{id}'"),
+            details: json!({ "param": param, "pattern": format!("^{prefix}[0-9]{{{digits}}}$") }),
+        })
+    }
+}
+
+/// Valida `ACT-000`. 400 si no cumple el formato.
+pub fn validate_equipment_id(id: &str) -> Result<(), AppError> {
+    validate_prefixed_id("equipment_id", id, "ACT-", 3)
+}
+
+/// Valida `PV-00`. 400 si no cumple el formato.
+pub fn validate_supplier_id(id: &str) -> Result<(), AppError> {
+    validate_prefixed_id("supplier_id", id, "PV-", 2)
+}
+
 /// `true`/`false`; 400 en otro caso.
 pub fn parse_bool(param: &str, raw: &str) -> Result<bool, AppError> {
     match raw {

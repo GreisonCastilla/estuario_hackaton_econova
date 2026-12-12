@@ -178,6 +178,30 @@ pub struct MaterialSummary {
     pub capital_last: Option<f64>,
     pub opportunity_count: u32,
     pub data_status: String,
+    /// Equipo ACT-xxx del catálogo; `None` en los materiales sin equipo.
+    #[serde(default)]
+    pub equipment_id: Option<String>,
+    /// Proveedor habitual del catálogo (PV-xx).
+    #[serde(default)]
+    pub supplier_id: Option<String>,
+    /// Costo unitario de referencia del catálogo, COP.
+    #[serde(default)]
+    pub unit_cost_cop: Option<f64>,
+    /// Lead time P50 del material (empírico o nominal), días.
+    #[serde(default)]
+    pub lead_time_p50_days: Option<f64>,
+    /// Lead time P90 del material, días.
+    #[serde(default)]
+    pub lead_time_p90_days: Option<f64>,
+    /// `empirical`, `nominal` o `not_available`.
+    #[serde(default)]
+    pub lead_time_source: Option<String>,
+    /// Crítico operativo según el catálogo.
+    #[serde(default)]
+    pub critical_operational: Option<bool>,
+    /// Crítico de proceso según el catálogo.
+    #[serde(default)]
+    pub critical_process: Option<bool>,
 }
 
 /// Fila del centro de oportunidades (`opportunities/index.json`).

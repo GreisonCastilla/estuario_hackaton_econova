@@ -105,6 +105,55 @@ fn fixture(name: &str, with_meta: bool) -> PathBuf {
             rec("MAT-003", "C", "reduce", Some(1.5), "=sobra"),
         ]}),
     );
+    write(
+        &dir,
+        "assets/index.json",
+        &json!([
+            {"equipment_id": "ACT-001", "equipment_type": "motor", "class": "A", "material_id": "MAT-001",
+             "material_description": "Desc MAT-001", "unit": "UND", "supplier_id": "PV-01",
+             "lead_time": {"p50_days": 40.0}, "stock_last": 3.0,
+             "recommendation": {"P2": {"action": "none", "s": 2.0, "S": 4.0, "position": 3.0, "suggested_qty": null}}},
+            {"equipment_id": "ACT-002", "equipment_type": "pump", "class": "B", "material_id": "MAT-002",
+             "material_description": "Desc MAT-002", "unit": "UND", "supplier_id": null,
+             "lead_time": null, "stock_last": null, "recommendation": null}
+        ]),
+    );
+    write(
+        &dir,
+        "live/cascade.json",
+        &json!({"label": "HIPOTÉTICO", "note": "grafo de prueba",
+                "edges": [{"from": "ACT-001", "to": "ACT-002", "type": "hard", "factor": 1.0, "reason": "acciona"}]}),
+    );
+    write(
+        &dir,
+        "assets/ACT-001.json",
+        &json!({"equipment_id": "ACT-001", "material_id": "MAT-001"}),
+    );
+    write(
+        &dir,
+        "suppliers/index.json",
+        &json!({"score_weights": {}, "score_definition": "x", "items": [{"supplier_id": "PV-01"}]}),
+    );
+    write(
+        &dir,
+        "suppliers/PV-01.json",
+        &json!({"supplier_id": "PV-01"}),
+    );
+    write(
+        &dir,
+        "materials/MAT-001/suppliers.json",
+        &json!({"material_id": "MAT-001", "habitual": {"supplier_id": "PV-01"}, "alternatives": [], "rule": "x"}),
+    );
+    write(
+        &dir,
+        "plans/index.json",
+        &json!({"items": [{"plan_id": "PL-0001"}]}),
+    );
+    write(
+        &dir,
+        "purchase_orders/index.json",
+        &json!({"items": [{"po_id": "OC-00001"}, {"po_id": "OC-00002"}]}),
+    );
     let _ = metric(None);
     dir
 }
@@ -319,6 +368,70 @@ async fn material_detail_and_errors() {
     assert_eq!(st, StatusCode::BAD_REQUEST);
 }
 
+// ---------- Equipos, proveedores y registros ----------
+
+#[tokio::test]
+async fn assets_list_and_detail() {
+    let dir = fixture("assets", true);
+    let (st, body) = get(app_with(&dir), "/api/assets").await;
+    assert_eq!(st, StatusCode::OK);
+    assert_eq!(body["data"][0]["equipment_id"], "ACT-001");
+    let (st, body) = get(app_with(&dir), "/api/assets/ACT-001").await;
+    assert_eq!(st, StatusCode::OK);
+    assert_eq!(body["data"]["material_id"], "MAT-001");
+    let (st, body) = get(app_with(&dir), "/api/assets/ACT-999").await;
+    assert_eq!(st, StatusCode::NOT_FOUND);
+    assert_eq!(error_code(&body), "NOT_FOUND");
+    let (st, body) = get(app_with(&dir), "/api/assets/act-1").await;
+    assert_eq!(st, StatusCode::BAD_REQUEST);
+    assert_eq!(body["error"]["details"]["param"], "equipment_id");
+}
+
+#[tokio::test]
+async fn suppliers_list_detail_and_by_material() {
+    let dir = fixture("suppliers", true);
+    let (st, body) = get(app_with(&dir), "/api/suppliers").await;
+    assert_eq!(st, StatusCode::OK);
+    assert_eq!(body["data"]["items"][0]["supplier_id"], "PV-01");
+    let (st, _) = get(app_with(&dir), "/api/suppliers/PV-01").await;
+    assert_eq!(st, StatusCode::OK);
+    let (st, _) = get(app_with(&dir), "/api/suppliers/PV-99").await;
+    assert_eq!(st, StatusCode::NOT_FOUND);
+    let (st, _) = get(app_with(&dir), "/api/suppliers/PV-1").await;
+    assert_eq!(st, StatusCode::BAD_REQUEST);
+    let (st, body) = get(app_with(&dir), "/api/materials/MAT-001/suppliers").await;
+    assert_eq!(st, StatusCode::OK);
+    assert_eq!(body["data"]["habitual"]["supplier_id"], "PV-01");
+    let (st, _) = get(app_with(&dir), "/api/materials/MAT-003/suppliers").await;
+    assert_eq!(st, StatusCode::NOT_FOUND);
+}
+
+#[tokio::test]
+async fn global_plans_and_purchase_orders() {
+    let dir = fixture("records", true);
+    let (st, body) = get(app_with(&dir), "/api/plans").await;
+    assert_eq!(st, StatusCode::OK);
+    assert_eq!(body["data"]["items"].as_array().map(Vec::len), Some(1));
+    let (st, body) = get(app_with(&dir), "/api/purchase-orders").await;
+    assert_eq!(st, StatusCode::OK);
+    assert_eq!(body["data"]["items"].as_array().map(Vec::len), Some(2));
+    assert_eq!(body["meta"]["run_id"], "test-run");
+}
+
+#[tokio::test]
+async fn catalog_routes_without_results_are_503() {
+    let dir = fixture("catalog_503", false);
+    for uri in [
+        "/api/assets",
+        "/api/suppliers",
+        "/api/plans",
+        "/api/purchase-orders",
+    ] {
+        let (st, _) = get(app_with(&dir), uri).await;
+        assert_eq!(st, StatusCode::SERVICE_UNAVAILABLE, "{uri}");
+    }
+}
+
 // ---------- What-if ----------
 
 #[tokio::test]
@@ -392,4 +505,196 @@ async fn export_recommendations_filters_and_errors() {
     let (st, _, body) = get_raw(app_with(&dir), "/api/recommendations/export?scenario=P1").await;
     assert_eq!(st, StatusCode::NOT_FOUND);
     assert!(body.contains("not_generated"));
+}
+
+// ---------- Capa en vivo (SIMULACIÓN) ----------
+
+async fn post(app: axum::Router, uri: &str, body: &str) -> (StatusCode, Value) {
+    let res = app
+        .oneshot(
+            Request::builder()
+                .method("POST")
+                .uri(uri)
+                .header(header::CONTENT_TYPE, "application/json")
+                .body(Body::from(body.to_owned()))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    let status = res.status();
+    let bytes = res.into_body().collect().await.unwrap().to_bytes();
+    (
+        status,
+        serde_json::from_slice(&bytes).unwrap_or(Value::Null),
+    )
+}
+
+fn live_asset<'a>(snapshot: &'a Value, id: &str) -> &'a Value {
+    snapshot["data"]["assets"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|a| a["equipment_id"] == id)
+        .unwrap()
+}
+
+#[tokio::test]
+async fn live_damage_cascade_repair_and_reset() {
+    let dir = fixture("live_flow", true);
+    // Un solo estado compartido entre peticiones, como en el servidor real
+    let app = app_with(&dir);
+    let (st, snap) = get(app.clone(), "/api/live/assets").await;
+    assert_eq!(st, StatusCode::OK);
+    assert_eq!(snap["data"]["label"], "SIMULACIÓN");
+    assert_eq!(snap["data"]["assets"].as_array().unwrap().len(), 2);
+    assert_eq!(live_asset(&snap, "ACT-001")["status"], "running");
+
+    let (st, body) = post(
+        app.clone(),
+        "/api/live/assets/ACT-001/damage",
+        r#"{"component":"rotor","stop":true}"#,
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK);
+    let spare = &body["data"]["asset"]["spare"];
+    assert_eq!(body["data"]["asset"]["status"], "stopped");
+    assert_eq!(body["data"]["asset"]["cause"], "damage");
+    assert_eq!(spare["consumed"], 1.0);
+    assert_eq!(spare["stock"], 2.0);
+    assert_eq!(spare["eta_days"], 0.0);
+    assert_eq!(spare["action"], "order");
+    assert_eq!(spare["batch_action"], "none");
+
+    let (_, snap) = get(app.clone(), "/api/live/assets").await;
+    let down = live_asset(&snap, "ACT-002");
+    assert_eq!(down["status"], "stopped");
+    assert_eq!(down["cause"], "cascade");
+    assert_eq!(down["cascade_from"], "ACT-001");
+    assert_eq!(down["spare"]["consumed"], 0.0);
+
+    let (st, body) = get(app.clone(), "/api/live/cascade?asset_id=ACT-001").await;
+    assert_eq!(st, StatusCode::OK);
+    assert_eq!(body["data"]["label"], "HIPOTÉTICO");
+    assert_eq!(body["data"]["downstream"][0]["equipment_id"], "ACT-002");
+
+    let (st, body) = post(app.clone(), "/api/live/assets/ACT-001/repair", "").await;
+    assert_eq!(st, StatusCode::OK);
+    assert_eq!(body["data"]["asset"]["status"], "running");
+    // El repuesto consumido no vuelve con la reparación
+    assert_eq!(body["data"]["asset"]["spare"]["stock"], 2.0);
+    let (_, snap) = get(app.clone(), "/api/live/assets").await;
+    assert_eq!(live_asset(&snap, "ACT-002")["status"], "running");
+
+    let (st, _) = post(app.clone(), "/api/live/reset", "").await;
+    assert_eq!(st, StatusCode::OK);
+    let (_, snap) = get(app, "/api/live/assets").await;
+    assert_eq!(live_asset(&snap, "ACT-001")["spare"]["stock"], 3.0);
+}
+
+#[tokio::test]
+async fn live_heartbeat_registers_device() {
+    let dir = fixture("live_hb", true);
+    let app = app_with(&dir);
+    let (st, body) = post(
+        app.clone(),
+        "/api/devices/esp32-a/heartbeat",
+        r#"{"asset_id":"ACT-001","rssi":-61,"uptime_s":12}"#,
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK);
+    assert_eq!(body["data"]["status"], "running");
+    let (_, snap) = get(app, "/api/live/assets").await;
+    assert_eq!(snap["data"]["devices"][0]["device_id"], "esp32-a");
+    assert_eq!(snap["data"]["devices"][0]["status"], "online");
+    assert_eq!(live_asset(&snap, "ACT-001")["device_id"], "esp32-a");
+}
+
+#[tokio::test]
+async fn live_long_poll_waits_only_without_changes() {
+    let dir = fixture("live_poll", true);
+    let app = app_with(&dir);
+    let (_, snap) = get(app.clone(), "/api/live/assets").await;
+    let v = snap["data"]["version"].as_u64().unwrap();
+    // Versión vieja: responde de inmediato
+    let t = std::time::Instant::now();
+    let uri = format!("/api/live/assets?since={}&wait=5", v.saturating_sub(1));
+    let (st, _) = get(app.clone(), &uri).await;
+    assert_eq!(st, StatusCode::OK);
+    if v > 0 {
+        assert!(t.elapsed() < std::time::Duration::from_millis(900));
+    }
+    // Versión actual: un cambio la despierta antes de la espera máxima
+    let uri = format!("/api/live/assets?since={v}&wait=5");
+    let poll_app = app.clone();
+    let waiter = tokio::spawn(async move { get(poll_app, &uri).await });
+    tokio::time::sleep(std::time::Duration::from_millis(200)).await;
+    let t = std::time::Instant::now();
+    post(app, "/api/live/assets/ACT-001/damage", r#"{"delta":10}"#).await;
+    let (st, snap) = waiter.await.unwrap();
+    assert_eq!(st, StatusCode::OK);
+    assert!(snap["data"]["version"].as_u64().unwrap() > v);
+    assert!(t.elapsed() < std::time::Duration::from_secs(2));
+}
+
+#[tokio::test]
+async fn live_errors() {
+    let dir = fixture("live_err", true);
+    let app = app_with(&dir);
+    let (st, body) = post(app.clone(), "/api/live/assets/ACT-999/damage", "{}").await;
+    assert_eq!(st, StatusCode::NOT_FOUND);
+    assert_eq!(error_code(&body), "NOT_FOUND");
+    let (st, _) = post(app.clone(), "/api/live/assets/act-1/damage", "{}").await;
+    assert_eq!(st, StatusCode::BAD_REQUEST);
+    let (st, _) = post(
+        app.clone(),
+        "/api/live/assets/ACT-001/damage",
+        r#"{"health":150}"#,
+    )
+    .await;
+    assert_eq!(st, StatusCode::BAD_REQUEST);
+    let (st, _) = post(app.clone(), "/api/live/assets/ACT-001/damage", r#"{"x":1}"#).await;
+    assert_eq!(st, StatusCode::BAD_REQUEST);
+    let (st, _) = post(app.clone(), "/api/live/assets/ACT-001/damage", "{no json").await;
+    assert_eq!(st, StatusCode::BAD_REQUEST);
+    let (st, _) = get(app.clone(), "/api/live/cascade").await;
+    assert_eq!(st, StatusCode::BAD_REQUEST);
+    let (st, _) = get(app.clone(), "/api/live/assets?since=1&wait=99").await;
+    assert_eq!(st, StatusCode::BAD_REQUEST);
+    let (st, _) = post(
+        app.clone(),
+        "/api/devices/bad%20id/heartbeat",
+        r#"{"asset_id":"ACT-001"}"#,
+    )
+    .await;
+    assert_eq!(st, StatusCode::BAD_REQUEST);
+    let (st, _) = post(app, "/api/devices/esp32-a/heartbeat", "").await;
+    assert_eq!(st, StatusCode::BAD_REQUEST);
+
+    let empty = fixture("live_err_nometa", false);
+    let (st, _) = get(app_with(&empty), "/api/live/assets").await;
+    assert_eq!(st, StatusCode::SERVICE_UNAVAILABLE);
+}
+
+#[tokio::test]
+async fn cors_allows_post_preflight() {
+    let dir = fixture("live_cors", true);
+    let res = app_with(&dir)
+        .oneshot(
+            Request::builder()
+                .method("OPTIONS")
+                .uri("/api/live/reset")
+                .header(header::ORIGIN, "http://localhost:5173")
+                .header(header::ACCESS_CONTROL_REQUEST_METHOD, "POST")
+                .header(header::ACCESS_CONTROL_REQUEST_HEADERS, "content-type")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    let allow = res
+        .headers()
+        .get(header::ACCESS_CONTROL_ALLOW_METHODS)
+        .map(|v| v.to_str().unwrap().to_owned())
+        .unwrap_or_default();
+    assert!(allow.contains("POST"), "{allow}");
 }
