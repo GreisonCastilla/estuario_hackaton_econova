@@ -1,6 +1,16 @@
+<div align="center">
+
 # REFICAR Digital Operations Platform (RDOP)
 
-Inteligencia de inventarios basada en evidencia para la Refinería de Cartagena de Indias (Ecopetrol) — Reto de Bodegas y Materiales.
+**Inteligencia de inventarios basada en evidencia para la Refinería de Cartagena de Indias (Ecopetrol), reto de bodegas y materiales**
+
+`Python · pandas · LightGBM` → `results/` → `Rust · Axum · Tokio` → [frontend Estuario](https://github.com/kaponeminusone/ecopetrol-frontend-estuario)
+
+[Instalación](#instalación) · [API](#api) · [Capa en vivo](#capa-en-vivo-simulación) · [Despliegue](#despliegue) · [Guía de despliegue completa](docs/despliegue.md)
+
+</div>
+
+---
 
 RDOP compara tres políticas de inventario sobre los mismos datos del reto y muestra, con cifras trazables, cuánto capital se puede liberar sin degradar el servicio de los materiales críticos.
 
@@ -40,6 +50,9 @@ Los tres usan la misma demanda observada, el mismo estado inicial y el mismo mot
 | **Validación** | Motor vs. realidad; WAPE, sesgo y pinball por modelo, clase y patrón frente a los benchmarks; importancia de variables; manifiesto de cada corrida |
 | **Detalle por material** | Serie observada, trayectorias simuladas, pronósticos con bandas q10–q90, parámetros de cada escenario, órdenes y planes |
 | **What-if** | Retraso de proveedor y multiplicador de demanda en materiales A/B, rotulado como escenario **hipotético** |
+| **Equipos y proveedores** | Los 74 equipos ACT-xxx con su material, perfil de los 12 proveedores (plazos P50/P90, cumplimiento, puntuación) y alternativos **hipotéticos** de la misma familia |
+| **Registros globales** | Los 143 planes de mantenimiento y las 411 órdenes de compra del Excel |
+| **Capa en vivo** | Salud, paradas y cascada **simuladas** en memoria, controladas desde un teléfono o una ESP32; no alteran P0/P1/P2 ni los KPIs |
 
 Cada cifra lleva su tipo: `OBSERVADO`, `CALCULADO`, `PREDICCIÓN`, `SIMULACIÓN` o `HIPOTÉTICO`. Los montos están en **COP**, la moneda del Excel.
 
@@ -69,7 +82,8 @@ Hackathon_Datos_Reto_de_Bodegas.xlsx
                          │  REST
                          ▼
 ┌──────────────────────────────────────────────────────┐
-│  frontend/ — React + TypeScript + Recharts            │
+│  Frontend Estuario — React + Vite + Three.js          │
+│  (repo kaponeminusone/ecopetrol-frontend-estuario)    │
 └──────────────────────────────────────────────────────┘
 ```
 
@@ -148,6 +162,22 @@ cargo clippy --all-targets -- -D warnings
 cargo test
 ```
 
+### Despliegue
+
+El backend se despliega en **Render** como contenedor Docker que lleva `results/` adentro, descargado de una release al construir la imagen:
+
+| Archivo | Qué hace |
+|---|---|
+| [`deploy/render.Dockerfile`](deploy/render.Dockerfile) | Compila el backend, descarga y valida el zip de `RESULTS_URL`, y produce una imagen Debian mínima con usuario sin privilegios y chequeo de salud |
+| [`render.yaml`](render.yaml) | Blueprint de Render: servicio web Docker, `/health`, variables `RESULTS_URL` y `CORS_ORIGINS` |
+
+```bash
+docker build -f deploy/render.Dockerfile \
+  --build-arg RESULTS_URL=https://github.com/GreisonCastilla/estuario_hackaton_econova/releases/download/results-<run_id>/results-<run_id>.zip .
+```
+
+Paso a paso, con Vercel para el frontend, la conexión CORS, el teléfono, la ESP32 y la solución de problemas: **[docs/despliegue.md](docs/despliegue.md)**.
+
 ### Publicar una corrida
 
 Después de un cambio que mueva cifras (modelos, KPIs, datos), quien tenga el Excel publica una corrida nueva. El orden
@@ -183,7 +213,36 @@ Contrato completo: [`docs/api/openapi.yaml`](docs/api/openapi.yaml). Guía para 
 | Oportunidades | `/api/opportunities`, `/api/opportunities/{id}` |
 | Validación | `/api/validation/forecast`, `/api/validation/engine`, `/api/validation/feature-importance` |
 | What-if | `/api/whatif/options`, `/api/whatif` |
-| Recomendaciones | `/api/recommendations` |
+| Recomendaciones | `/api/recommendations`, `/api/recommendations/export` (CSV) |
+| Equipos | `/api/assets`, `/api/assets/{id}` |
+| Proveedores | `/api/suppliers`, `/api/suppliers/{id}`, `/api/materials/{id}/suppliers` |
+| Registros | `/api/plans`, `/api/purchase-orders` |
+| En vivo (SIMULACIÓN) | `GET /api/live/assets?since=&wait=`, `POST /api/live/assets/{id}/damage`, `POST /api/live/assets/{id}/repair`, `POST /api/live/reset`, `GET /api/live/cascade?asset_id=` |
+| Dispositivos | `POST /api/devices/{id}/heartbeat` |
+
+### Variables de entorno
+
+| Variable | Por defecto | Uso |
+|---|---|---|
+| `RESULTS_PATH` | `results` | Carpeta con la salida del pipeline |
+| `PORT` | `8000` | Puerto de escucha (Render lo asigna solo) |
+| `RUST_LOG` | `info` | Nivel de trazas |
+| `CORS_ORIGINS` | (vacío) | Orígenes extra permitidos, separados por coma, p. ej. el dominio de Vercel. Los de desarrollo (`localhost:5173` y `:3000`) siempre se aceptan |
+
+---
+
+## Capa en vivo (SIMULACIÓN)
+
+Estado en memoria para la demo. Todo lo que devuelve se rotula `SIMULACIÓN`, y no cambia P0/P1/P2, los KPIs ni `results/`.
+
+- **Daño y reparación:** `POST /api/live/assets/{id}/damage` baja la salud o para el equipo. Una parada por daño consume una unidad del repuesto y recalcula la acción con los s/S de P2. Si no hay stock, propone el alternativo más rápido de la familia (HIPOTÉTICO).
+- **Consulta larga:** `GET /api/live/assets?since=<versión>&wait=25` responde en cuanto algo cambia (máximo 30 s). Se eligió en lugar de SSE para no salir de los crates permitidos.
+- **Cascada:** grafo HIPOTÉTICO declarado en `analytics/live_graph.py` (aristas *hard* y *soft* con su motivo).
+- **ESP32:**
+  - envía `POST /api/devices/{id}/heartbeat` cada 2 s;
+  - un perro guardián para el equipo vigilado si no llega latido en 6 s;
+  - lo reanuda 4 s después del siguiente latido.
+  - Programas: `notas/esp32_motores/` y `notas/esp32_heartbeat/` del repo del frontend.
 
 ---
 
@@ -194,7 +253,11 @@ Contrato completo: [`docs/api/openapi.yaml`](docs/api/openapi.yaml). Guía para 
 ├── CLAUDE.md                 ← guía de desarrollo del hackathon
 ├── plan.md                   ← especificación completa
 ├── docker-compose.yml
+├── render.yaml               ← blueprint de Render
+├── deploy/
+│   └── render.Dockerfile     ← imagen autocontenida (backend + results/ de una release)
 ├── docs/
+│   ├── despliegue.md         ← guía de despliegue: Render, Vercel, teléfono y ESP32
 │   ├── arquitectura.md       ← componentes, pipeline, contrato interno
 │   ├── casos_de_uso.md
 │   └── api/                  ← openapi.yaml + guía para el frontend
@@ -208,6 +271,8 @@ Contrato completo: [`docs/api/openapi.yaml`](docs/api/openapi.yaml). Guía para 
 │   ├── ml.py · p2.py         ← LightGBM, re-planificación mensual, P2
 │   ├── kpis.py               ← KPIs de plan.md §7
 │   ├── opportunities.py · recommend.py · whatif.py
+│   ├── assets.py · suppliers.py ← equipos ACT-xxx, perfiles y alternativos de proveedor
+│   ├── live_graph.py         ← grafo HIPOTÉTICO de la cascada en vivo
 │   ├── export.py             ← escritura validada contra openapi.yaml
 │   ├── run.py                ← punto de entrada
 │   ├── guion.py              ← genera docs/guion_demo.md desde results/
@@ -218,9 +283,10 @@ Contrato completo: [`docs/api/openapi.yaml`](docs/api/openapi.yaml). Guía para 
 │   ├── Dockerfile · Cargo.toml · Cargo.lock
 │   ├── src/
 │   │   ├── main.rs · lib.rs · error.rs · domain.rs · state.rs · query.rs
+│   │   ├── live.rs           ← capa en vivo: estado, daño, latidos, perro guardián
 │   │   └── routes/           ← un archivo por grupo de endpoints
 │   └── tests/api.rs
-└── frontend/                 ← React · TypeScript (equipo aparte)
+└── (frontend)                ← repo aparte: kaponeminusone/ecopetrol-frontend-estuario
 ```
 
 ---

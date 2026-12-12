@@ -1,0 +1,18 @@
+# Blueprint de Render: https://render.com/docs/blueprint-spec
+# Despliega el backend RDOP como servicio web Docker con results/ dentro de la imagen.
+services:
+  - type: web
+    name: rdop-backend
+    runtime: docker
+    dockerfilePath: ./deploy/render.Dockerfile
+    dockerContext: .
+    plan: free            # el plan gratuito se duerme tras 15 min sin tráfico: la 1.ª petición tarda ~1 min
+    healthCheckPath: /health
+    autoDeploy: true
+    envVars:
+      - key: RESULTS_URL  # zip de la release results-<run_id> (se usa al construir la imagen)
+        sync: false
+      - key: CORS_ORIGINS # dominio(s) del frontend, separados por coma, p. ej. https://mi-app.vercel.app
+        sync: false
+      - key: RUST_LOG
+        value: info

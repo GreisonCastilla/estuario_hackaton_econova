@@ -40,13 +40,33 @@ const DEV_ORIGINS: [&str; 4] = [
     "http://127.0.0.1:3000",
 ];
 
+/// Orígenes permitidos: los de desarrollo más los de `CORS_ORIGINS` (lista separada por comas,
+/// p. ej. el dominio del frontend en Vercel). Un valor que no es cabecera válida se ignora con aviso.
+fn allowed_origins() -> Vec<HeaderValue> {
+    let mut origins: Vec<HeaderValue> = DEV_ORIGINS
+        .into_iter()
+        .map(HeaderValue::from_static)
+        .collect();
+    if let Ok(extra) = std::env::var("CORS_ORIGINS") {
+        for origin in extra
+            .split(',')
+            .map(|o| o.trim().trim_end_matches('/'))
+            .filter(|o| !o.is_empty())
+        {
+            match HeaderValue::from_str(origin) {
+                Ok(v) => origins.push(v),
+                Err(_) => tracing::warn!(origin, "CORS_ORIGINS: origen inválido, se ignora"),
+            }
+        }
+    }
+    origins
+}
+
 /// Construye el router con todas las rutas del contrato, CORS y trazas.
 /// Rutas desconocidas → 404 con el formato de error del contrato.
 pub fn router(state: SharedState) -> Router {
     let cors = CorsLayer::new()
-        .allow_origin(AllowOrigin::list(
-            DEV_ORIGINS.into_iter().map(HeaderValue::from_static),
-        ))
+        .allow_origin(AllowOrigin::list(allowed_origins()))
         .allow_methods([Method::GET, Method::POST, Method::OPTIONS])
         .allow_headers([header::CONTENT_TYPE, header::ACCEPT]);
 
